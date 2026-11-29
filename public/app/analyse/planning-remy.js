@@ -1,7 +1,7 @@
 // « Le planning de Rémy, à côté de celui de Motion » (12/11, planning-remy-v1) :
 // les mots et les regroupements de la feuille, sans DOM (importé par le site et
 // par test/site-planning-remy.test.mjs). Le calcul vit sur la tour
-// (lib/planificateur.js) : ici, on ne fait que dire ce qu'elle a rendu.
+// (lib/planning-remy.js, moteur : le paquet cadence-moteur) : ici, on ne fait que dire ce qu'elle a rendu.
 import { jourISO, jourCourtSemaine } from "./journee.js";
 
 export const GENRES = Object.freeze({

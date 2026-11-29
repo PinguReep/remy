@@ -4,6 +4,28 @@ Les décisions techniques non triviales : quoi, et pourquoi. Rien de personnel
 ici (le dépôt est public) — les choix de produit et leur contexte vivent dans les
 notes privées, sur la tour.
 
+## 2026-11-29 — Le planning de Rémy passe sur le paquet cadence-moteur 0.5.1
+
+- **Fait** (INTEGRATION.md du paquet) : `npm install github:PinguReep/cadence-moteur#v0.5.1`
+  (avec `.npmrc` `allow-git=root`, exigé par npm 12) ; `lib/planning-remy.js` importe
+  `cadence-moteur` ; `lib/planificateur.js` (ancienne copie, 845 lignes) et
+  `test/planificateur.test.mjs` supprimés. Profil `perso` (ordre cherché), règle `place`
+  rallumée (coupée par défaut dans le paquet : rouvert, le planning ne bouge pas sans
+  raison), `LIMITES` réécrites. Horizon : 31 jours au lieu de 14.
+- **Section 0.5.0** : les phrases changent d'une version à l'autre ;
+  `test/planning-remy.test.mjs` lit maintenant `raisons[].code` et `taches` au lieu
+  des textes. Les phrases de `comparer` ne disent plus « Motion » mais
+  « l'autre planning » / « ici ».
+- **Mesuré sur les 142 vraies tâches** (instantané de la tour, lecture seule) : l'ancienne
+  copie en plaçait 61 (81 « ne rentre pas »), la 0.5.1 en place 136. Mais la recherche
+  d'ordre par défaut (3 000 ordres) prend 2,6 à 3,7 s, et ce calcul bloque le serveur.
+  Plafonnée à 200 ordres (`rechercheMax`) : 0,9 à 1,1 s, mêmes échéances tenues (17
+  fermes manquées dans les deux cas : un seul horaire pour toutes les tâches), 2 tâches
+  bougées au calcul suivant.
+- **Accès** : le paquet est privé, le dépôt de Rémy public. `npm ci` marche sur la tour
+  (rejoué comme l'installeur, session de l'utilisateur), pas dans les contrôles GitHub
+  sans accès en lecture au paquet.
+
 ## 2026-11-24 — Mémoire : plafond relevé à 40 000 caractères, condensation près du plafond
 
 - **Constat** : la mémoire est un seul texte, relu en entier avant chaque
