@@ -353,7 +353,7 @@ test("réflexion de plus de 5 min sans flux : le fetch de Node (undici) coupe à
 test("Sparks saturées (429) la nuit : la réflexion attend sans compter d'échec, puis passe, et l'alerte s'efface", async () => {
   await remettre();
   vider();
-  process.env.REMY_REFLEXION_LIMITE = "24"; // la limite tombe à minuit : le test ne dépend pas de l'heure
+  process.env.REMY_REFLEXION_LIMITE = "25"; // 1 h du lendemain : garde > 20 min de marge même entre 23:40 et minuit
   try {
     let briefings = 0;
     planif.enregistrerNuit({
