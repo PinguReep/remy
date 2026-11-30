@@ -3354,3 +3354,10 @@ sonnaient). MVP à comparer à la version d'avant (captures `11-…` de la CI).
 - `bureau-windows.yml` : l'app Windows (`desktop/`) — `cargo test`, puis
   l'installateur NSIS en artefact sur `windows-latest` ; lancé à la main
   depuis `main` avec « publier », la Release `bureau-vX.Y.Z`.
+- Configuration Antigravity (`AGENTS.md`, `.agents/`) : `AGENTS.md` inclut
+  `CLAUDE.md` sans copie pour éviter toute dérive ; `.agents/skills.json`
+  réutilise `.claude/skills/` en direct sauf `ui-ux-pro-max`, réécrit dans
+  `.agents/skills/ui-ux-pro-max/SKILL.md` sans `${CLAUDE_PLUGIN_ROOT}` et sans
+  dupliquer ses tables CSV ; les cinq sous-agents vivent dans `.agents/agents/`
+  avec leurs outils natifs.
+
