@@ -178,8 +178,24 @@ test("Incubateur : garde les idées hors du planning, promeut en tâche ou proje
   const apresProm = await api("GET", "/api/incubateur");
   assert.equal(apresProm.body.items.length, 0);
 
-  // Ajouter et supprimer une 3e idée
-  const ajout3 = await api("POST", "/api/incubateur", { titre: "Idée jetable" });
+  // Ajouter et supprimer une 3e idée + déplacement depuis une vieille tâche (depuisTacheId) et categorieVie/projet
+  const cVieille = await api("POST", "/api/motion/apply", {
+    actions: [{ type: "creer", nom: "Explorer stand marché de Noël", duree: "40" }],
+  });
+  const idVieille = cVieille.body.results[0].taskId;
+  const ajout3 = await api("POST", "/api/incubateur", {
+    texte: "Explorer stand marché de Noël",
+    categorieVie: "terrain",
+    depuisTacheId: idVieille,
+  });
+  assert.equal(ajout3.status, 201);
+  assert.equal(ajout3.body.item.domaine, "terrain");
+  assert.equal(ajout3.body.item.texte, "Explorer stand marché de Noël");
+  assert.equal(
+    db().prepare("SELECT supprimee FROM taches WHERE id = ?").get(idVieille)?.supprimee,
+    1,
+    "la vieille tâche source est retirée du planning actif quand elle passe dans l'incubateur",
+  );
   const del = await api("DELETE", `/api/incubateur/${ajout3.body.item.id}`);
   assert.equal(del.status, 200);
   assert.equal((await api("GET", "/api/incubateur")).body.items.length, 0);

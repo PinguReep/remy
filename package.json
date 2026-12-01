@@ -6,7 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --env-file=test/test.env --test \"test/*.test.mjs\""
+    "test": "node --env-file=test/test.env --test \"test/*.test.mjs\" \"test/simulation/*.test.mjs\""
   },
   "engines": {
     "node": ">=18"
