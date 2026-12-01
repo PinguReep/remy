@@ -209,6 +209,18 @@ test("PUT /api/taches/:id/place : épinglage R0, conflit RDV non déplacé en si
   const ligneArchi = db().prepare("SELECT epingle_debut FROM taches WHERE id = ?").get(idArchi);
   assert.equal(ligneArchi.epingle_debut, null);
 
+  // Format client iOS : { epingle: true, debut: ISO, fin: ISO } déplace et épingle sur le créneau demandé
+  const debutIos = debutEpingle + 3600_000;
+  const finIos = debutIos + 3600_000;
+  const epIos = await api("PUT", `/api/taches/${idArchi}/place`, {
+    epingle: true,
+    debut: new Date(debutIos).toISOString(),
+    fin: new Date(finIos).toISOString(),
+  });
+  assert.equal(epIos.status, 200);
+  assert.equal(epIos.body.plan.placements.find((p) => p.id === idArchi).debut, debutIos);
+  await api("POST", "/api/motion/undo", { id: epIos.body.ledgerId });
+
   // « Pas maintenant » sur Revue contrat Léa → repousse son créneau et s'annule aussi
   const planAvantPm = await api("GET", "/api/plan");
   const pContratAvant = planAvantPm.body.placements.find((p) => p.id === idContrat);

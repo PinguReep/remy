@@ -262,6 +262,13 @@ test("journée entière du 3 au 5 décembre inclus (fin exclusive 2026-12-06) : 
 });
 
 test("flux iCalendar GET /api/agenda.ics?cle=... et rotation POST /api/agenda/ics-cle", async () => {
+  // Une sonde non authentifiée avec une fausse clé ne doit JAMAIS créer de jeton en base !
+  const sonde = await api("GET", "/api/agenda.ics?cle=sonde-externe-invalide");
+  assert.equal(sonde.status, 401);
+  const reglAvant = await api("GET", "/api/reglages");
+  assert.equal(reglAvant.body.agendaIcsCle, null, "aucun jeton créé par une sonde invalide");
+  assert.equal(reglAvant.body.agendaIcsUrl, null);
+
   const sansCle = await api("GET", "/api/agenda.ics");
   assert.equal(sansCle.status, 401);
 
@@ -269,6 +276,11 @@ test("flux iCalendar GET /api/agenda.ics?cle=... et rotation POST /api/agenda/ic
   assert.equal(infoCle.status, 200);
   const premiereCle = infoCle.body.cle;
   assert.ok(premiereCle.length >= 24);
+
+  // GET /api/reglages expose maintenant agendaIcsCle et agendaIcsUrl pour iOS et Desktop
+  const reglApres = await api("GET", "/api/reglages");
+  assert.equal(reglApres.body.agendaIcsCle, premiereCle);
+  assert.equal(reglApres.body.agendaIcsUrl, `/api/agenda.ics?cle=${encodeURIComponent(premiereCle)}`);
 
   const icsRes = await api("GET", `/api/agenda.ics?cle=${encodeURIComponent(premiereCle)}`);
   assert.equal(icsRes.status, 200);
