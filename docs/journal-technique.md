@@ -6,15 +6,16 @@ notes privées, sur la tour.
 
 ## 2026-12-01 — Moteur de tâches, d'agenda et Studio de planification natifs sur SQLite + worker_thread
 
-- **Calcul hors boucle principale (`lib/plan-worker.js`, `lib/plan.js`)** :
-  `planifier` (profil `perso`, règle `place` active, `rechercheMax: 320`),
-  `simuler`, `quePourPasser` et `soulager` tournent dans un `worker_thread` dédié
-  réutilisé d'un appel à l'autre. Au repos, le worker est `unref()` pour ne jamais
-  retenir l'arrêt du processus ou des tests ; en vol, une file annule les
-  simulations intermédiaires portant la même clé de remplacement (glisser-déposer
-  ou redimensionnement en direct) ainsi que les requêtes HTTP coupées (`res.on("close")`).
-  Les 50 derniers plans sont gardés dans `plans` avec une empreinte d'entrée :
-  deux lectures sans changement rendent immédiatement le même `calculeA`.
+- **Calcul hors boucle principale sur deux workers (`lib/plan-worker.js`, `lib/plan.js`)** :
+  `voieInteractive` (`planifier`, `simuler` avec réutilisation de `planActuel` en
+  cache et `rechercheMax: 100`) est isolée de `voieAnalytique` (`quePourPasser`,
+  `soulager` plafonné et mis en cache par empreinte), pour qu'un arbitrage lourd
+  sur 200 tâches ne retarde jamais un `+15 min` ou un glisser-déposer (`< 400 ms`).
+  Au repos, chaque worker est `unref()` ; en vol, les simulations intermédiaires
+  portant la même clé de remplacement ainsi que les requêtes HTTP coupées
+  (`res.on("close")`) sont annulées. Les 50 derniers plans sont gardés dans `plans`
+  avec une empreinte d'entrée : deux lectures sans changement rendent immédiatement
+  le même `calculeA`.
 - **Stockage SQLite natif (migration v14, `lib/db.js`)** : tables `projets`,
   `horaires_nommes` (cinq catégories de vie semées par défaut : *Travail / Deep Work*,
   *Terrain & Appels*, *Musique & Studio*, *Perso & Quotidien*, *Investissements de bonheur*),
@@ -25,7 +26,19 @@ notes privées, sur la tour.
   `evenements` (agenda natif avec fuseau IANA conservé à travers les changements d'heure
   et journées entières à fin exclusive), `imports`, `incubateur`, `listes_articles`,
   `sessions_focus` (Focus / Premier domino 5 min + ratios de calibration durée réelle / estimée)
-  et `autonomie_regles` (niveaux `0|1|2`, `agenda_externe` verrouillé au plus à `1`).
+  et `autonomie_regles` (niveaux `0|1|2`, `agenda_externe` verrouillé à `0` en `403`,
+  compteurs de succès/annulations mis à jour par `ecriture.js`).
+- **Studio, rituels et CI (`public/app/`, `ios-native/`, `lib/conseil.js`, `.github/workflows/`)** :
+  dans le Studio Web et la frise iOS/Web, chaque tâche découpée en `chunks` émet un
+  bloc visuel par morceau (`1/N`, `2/N`) sans couvrir les rendez-vous intermédiaires,
+  et les créneaux courts (15–25 min) passent en mode compact sans débordement ; la
+  palette `Ctrl+K` indexe les tâches actives. Le bilan du soir persiste systématiquement
+  énergie, motivation et avancement (même accompagnés d'un texte libre) et `conseil.js`
+  allège la pression en protégeant la récupération et les *Investissements de bonheur*
+  lors d'une baisse prolongée d'énergie. En CI, `serveur.yml`, `ios-native.yml`,
+  `ios-parcours.yml` et `ios-testflight.yml` accèdent à `PinguReep/cadence-moteur`
+  via la clé de déploiement SSH lecture seule `CADENCE_MOTEUR_DEPLOY_KEY` nettoyée
+  après `npm ci`.
 - **Porte unique et rétrocompatibilité (`lib/sources.js`, `lib/ecriture.js`)** :
   les adaptateurs `versMotion` et `versGoogle` produisent la forme exacte attendue
   par `dashboard.js`, `semaine.js`, `rituel.js`, `conseil.js`, `a-trancher.js` et
