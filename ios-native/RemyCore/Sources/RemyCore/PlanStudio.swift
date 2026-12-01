@@ -340,13 +340,85 @@ public struct HoraireNomme: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
+    private struct CreneauJourServeur: Codable, Equatable {
+        var start: String
+        var end: String
+
+        enum CodingKeys: String, CodingKey { case start, end, debut, fin }
+
+        init(start: String, end: String) {
+            self.start = start
+            self.end = end
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            start = (try? c.decodeIfPresent(String.self, forKey: .start))
+                ?? (try? c.decodeIfPresent(String.self, forKey: .debut))
+                ?? "09:00"
+            end = (try? c.decodeIfPresent(String.self, forKey: .end))
+                ?? (try? c.decodeIfPresent(String.self, forKey: .fin))
+                ?? "18:00"
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(start, forKey: .start)
+            try c.encode(end, forKey: .end)
+        }
+    }
+
+    private static let clesJoursServeur: [(Int, String)] = [
+        (1, "monday"), (2, "tuesday"), (3, "wednesday"), (4, "thursday"),
+        (5, "friday"), (6, "saturday"), (7, "sunday"),
+    ]
+
+    private static func numeroJour(_ cle: String) -> Int? {
+        switch cle.lowercased() {
+        case "monday", "lundi", "1": return 1
+        case "tuesday", "mardi", "2": return 2
+        case "wednesday", "mercredi", "3": return 3
+        case "thursday", "jeudi", "4": return 4
+        case "friday", "vendredi", "5": return 5
+        case "saturday", "samedi", "6": return 6
+        case "sunday", "dimanche", "0", "7": return 7
+        default: return nil
+        }
+    }
+
+    private static func plagesDepuisObjet(_ dict: [String: [CreneauJourServeur]]) -> [Plage] {
+        struct CleHoraire: Hashable { let debut: String; let fin: String }
+        var ordre: [CleHoraire] = []
+        var joursParCle: [CleHoraire: Set<Int>] = [:]
+        let entreesTriees = dict.compactMap { k, v -> (Int, [CreneauJourServeur])? in
+            guard let num = numeroJour(k) else { return nil }
+            return (num, v)
+        }.sorted { $0.0 < $1.0 }
+
+        for (jour, creneaux) in entreesTriees {
+            for cr in creneaux {
+                let cle = CleHoraire(debut: cr.start, fin: cr.end)
+                if joursParCle[cle] == nil {
+                    ordre.append(cle)
+                    joursParCle[cle] = []
+                }
+                joursParCle[cle]?.insert(jour)
+            }
+        }
+        return ordre.map { cle in
+            Plage(jours: (joursParCle[cle] ?? []).sorted(), debut: cle.debut, fin: cle.fin)
+        }
+    }
+
     public var id: String
     public var nom: String
     public var domaine: String?
     public var plages: [Plage]
     public var parDefaut: Bool?
 
-    enum CodingKeys: String, CodingKey { case id, nom, name, domaine, plages, slots, parDefaut, isDefault }
+    enum CodingKeys: String, CodingKey {
+        case id, nom, name, domaine, categorieVie, plages, slots, schedule, parDefaut, isDefault
+    }
 
     public init(id: String, nom: String, domaine: String? = nil, plages: [Plage] = [], parDefaut: Bool? = nil) {
         self.id = id
@@ -363,10 +435,17 @@ public struct HoraireNomme: Codable, Sendable, Equatable, Identifiable {
         nom = (try? c.decodeIfPresent(String.self, forKey: .nom))
             ?? (try? c.decodeIfPresent(String.self, forKey: .name))
             ?? brutId.capitalized
-        domaine = try? c.decodeIfPresent(String.self, forKey: .domaine)
-        plages = (try? c.decodeIfPresent([Plage].self, forKey: .plages))
-            ?? (try? c.decodeIfPresent([Plage].self, forKey: .slots))
-            ?? []
+        domaine = (try? c.decodeIfPresent(String.self, forKey: .domaine))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .categorieVie))
+        if let dict = (try? c.decodeIfPresent([String: [CreneauJourServeur]].self, forKey: .plages))
+            ?? (try? c.decodeIfPresent([String: [CreneauJourServeur]].self, forKey: .schedule))
+            ?? (try? c.decodeIfPresent([String: [CreneauJourServeur]].self, forKey: .slots)) {
+            plages = Self.plagesDepuisObjet(dict)
+        } else {
+            plages = (try? c.decodeIfPresent([Plage].self, forKey: .plages))
+                ?? (try? c.decodeIfPresent([Plage].self, forKey: .slots))
+                ?? []
+        }
         parDefaut = (try? c.decodeIfPresent(Bool.self, forKey: .parDefaut))
             ?? (try? c.decodeIfPresent(Bool.self, forKey: .isDefault))
     }
@@ -375,8 +454,21 @@ public struct HoraireNomme: Codable, Sendable, Equatable, Identifiable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
         try c.encode(nom, forKey: .nom)
+        let cat = domaine ?? id
+        try c.encode(cat, forKey: .categorieVie)
         try c.encodeIfPresent(domaine, forKey: .domaine)
-        try c.encode(plages, forKey: .plages)
+        var parJour: [String: [CreneauJourServeur]] = Dictionary(
+            uniqueKeysWithValues: Self.clesJoursServeur.map { ($0.1, []) }
+        )
+        for p in plages {
+            for j in p.jours {
+                let norm = j == 0 ? 7 : j
+                if let cle = Self.clesJoursServeur.first(where: { $0.0 == norm })?.1 {
+                    parJour[cle, default: []].append(CreneauJourServeur(start: p.debut, end: p.fin))
+                }
+            }
+        }
+        try c.encode(parJour, forKey: .plages)
         try c.encodeIfPresent(parDefaut, forKey: .parDefaut)
     }
 
@@ -761,7 +853,9 @@ public struct SessionFocus: Codable, Sendable, Equatable, Identifiable {
     public var dureeMin: Int?
     public var actif: Bool
 
-    enum CodingKeys: String, CodingKey { case id, tacheId, titre, mode, debut, fin, dureeMin, minutes, actif }
+    enum CodingKeys: String, CodingKey {
+        case id, tacheId, titre, tacheTitre, mode, debut, debutA, fin, finPrevueA, dureeMin, minutes, prevuMin, actif, active
+    }
 
     public init(id: String = UUID().uuidString, tacheId: String, titre: String? = nil, mode: String = "focus",
                 debut: Millis, fin: Millis, dureeMin: Int? = nil, actif: Bool = true) {
@@ -779,16 +873,23 @@ public struct SessionFocus: Codable, Sendable, Equatable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         tacheId = (try? c.decodeIfPresent(String.self, forKey: .tacheId)) ?? ""
         id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? tacheId
-        titre = try? c.decodeIfPresent(String.self, forKey: .titre)
+        titre = (try? c.decodeIfPresent(String.self, forKey: .titre))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .tacheTitre))
         mode = (try? c.decodeIfPresent(String.self, forKey: .mode)) ?? "focus"
-        let d = (try? c.decodeIfPresent(InstantSouple.self, forKey: .debut))?.millis ?? Date().millis
+        let d = (try? c.decodeIfPresent(InstantSouple.self, forKey: .debut))?.millis
+            ?? (try? c.decodeIfPresent(InstantSouple.self, forKey: .debutA))?.millis
+            ?? Date().millis
         debut = d
         let mins = (try? c.decodeIfPresent(Int.self, forKey: .dureeMin))
             ?? (try? c.decodeIfPresent(Int.self, forKey: .minutes))
+            ?? (try? c.decodeIfPresent(Int.self, forKey: .prevuMin))
         dureeMin = mins
         fin = (try? c.decodeIfPresent(InstantSouple.self, forKey: .fin))?.millis
+            ?? (try? c.decodeIfPresent(InstantSouple.self, forKey: .finPrevueA))?.millis
             ?? (d + Double(mins ?? (mode == "domino5" ? 5 : 25)) * 60_000)
-        actif = (try? c.decodeIfPresent(Bool.self, forKey: .actif)) ?? !tacheId.isEmpty
+        actif = (try? c.decodeIfPresent(Bool.self, forKey: .actif))
+            ?? (try? c.decodeIfPresent(Bool.self, forKey: .active))
+            ?? !tacheId.isEmpty
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -816,7 +917,9 @@ public struct IdeeIncubateur: Codable, Sendable, Equatable, Identifiable {
     public var domaine: String?
     public var note: String?
 
-    enum CodingKeys: String, CodingKey { case id, texte, titre, createdAt, creeA, domaine, horaire, note }
+    enum CodingKeys: String, CodingKey {
+        case id, texte, titre, createdAt, creeA, domaine, categorieVie, horaire, note
+    }
 
     public init(id: String, texte: String, creeA: Millis? = nil, domaine: String? = nil, note: String? = nil) {
         self.id = id
@@ -835,6 +938,7 @@ public struct IdeeIncubateur: Codable, Sendable, Equatable, Identifiable {
         creeA = (try? c.decodeIfPresent(InstantSouple.self, forKey: .creeA))?.millis
             ?? (try? c.decodeIfPresent(InstantSouple.self, forKey: .createdAt))?.millis
         domaine = (try? c.decodeIfPresent(String.self, forKey: .domaine))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .categorieVie))
             ?? (try? c.decodeIfPresent(String.self, forKey: .horaire))
         note = try? c.decodeIfPresent(String.self, forKey: .note)
     }
@@ -863,9 +967,15 @@ public struct ApercuBascule: Codable, Sendable, Equatable {
     public var exemples: [String]
     public var message: String?
 
+    private struct DernierImportServeur: Decodable {
+        var etat: String?
+        var annule: Bool?
+    }
+
     enum CodingKeys: String, CodingKey {
-        case source, active, tachesCount, taches, projetsCount, projets, evenementsCount, evenements,
-             recurrentesCount, recurrentes, dejaImporte, peutDefaire, exemples, message, resume
+        case source, active, tachesCount, tachesOuvertes, taches, projetsCount, projets,
+             evenementsCount, aVenirCount, evenements, recurrentesCount, recurrentsCount, recurrentes,
+             dejaImporte, peutDefaire, dernierImport, exemples, message, resume
     }
 
     public init(source: String? = nil, active: String? = nil, tachesCount: Int = 0, projetsCount: Int = 0,
@@ -888,18 +998,37 @@ public struct ApercuBascule: Codable, Sendable, Equatable {
         source = try? c.decodeIfPresent(String.self, forKey: .source)
         active = try? c.decodeIfPresent(String.self, forKey: .active)
         tachesCount = (try? c.decodeIfPresent(Int.self, forKey: .tachesCount))
+            ?? (try? c.decodeIfPresent(Int.self, forKey: .tachesOuvertes))
             ?? (try? c.decodeIfPresent(Int.self, forKey: .taches)) ?? 0
         projetsCount = (try? c.decodeIfPresent(Int.self, forKey: .projetsCount))
             ?? (try? c.decodeIfPresent(Int.self, forKey: .projets)) ?? 0
         evenementsCount = (try? c.decodeIfPresent(Int.self, forKey: .evenementsCount))
+            ?? (try? c.decodeIfPresent(Int.self, forKey: .aVenirCount))
             ?? (try? c.decodeIfPresent(Int.self, forKey: .evenements)) ?? 0
         recurrentesCount = (try? c.decodeIfPresent(Int.self, forKey: .recurrentesCount))
+            ?? (try? c.decodeIfPresent(Int.self, forKey: .recurrentsCount))
             ?? (try? c.decodeIfPresent(Int.self, forKey: .recurrentes)) ?? 0
-        dejaImporte = (try? c.decodeIfPresent(Bool.self, forKey: .dejaImporte)) ?? false
-        peutDefaire = (try? c.decodeIfPresent(Bool.self, forKey: .peutDefaire)) ?? false
+        let dernier = try? c.decodeIfPresent(DernierImportServeur.self, forKey: .dernierImport)
+        let importFait = dernier?.etat == "fait" && dernier?.annule != true
+        dejaImporte = (try? c.decodeIfPresent(Bool.self, forKey: .dejaImporte)) ?? importFait
+        peutDefaire = (try? c.decodeIfPresent(Bool.self, forKey: .peutDefaire)) ?? importFait
         exemples = (try? c.decodeIfPresent([String].self, forKey: .exemples)) ?? []
         message = (try? c.decodeIfPresent(String.self, forKey: .message))
             ?? (try? c.decodeIfPresent(String.self, forKey: .resume))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(source, forKey: .source)
+        try c.encodeIfPresent(active, forKey: .active)
+        try c.encode(tachesCount, forKey: .tachesCount)
+        try c.encode(projetsCount, forKey: .projetsCount)
+        try c.encode(evenementsCount, forKey: .evenementsCount)
+        try c.encode(recurrentesCount, forKey: .recurrentesCount)
+        try c.encode(dejaImporte, forKey: .dejaImporte)
+        try c.encode(peutDefaire, forKey: .peutDefaire)
+        try c.encode(exemples, forKey: .exemples)
+        try c.encodeIfPresent(message, forKey: .message)
     }
 }
 
@@ -913,7 +1042,9 @@ public struct RegleAutonomie: Codable, Sendable, Equatable, Identifiable {
 
     public var id: String { famille }
 
-    enum CodingKeys: String, CodingKey { case famille, id, titre, nom, description, niveau, verrouilleParLaTour }
+    enum CodingKeys: String, CodingKey {
+        case famille, id, titre, libelle, nom, description, niveau, verrouilleParLaTour, verrouille
+    }
 
     public init(famille: String, titre: String, description: String, niveau: Int, verrouilleParLaTour: Bool? = nil) {
         self.famille = famille
@@ -930,11 +1061,13 @@ public struct RegleAutonomie: Codable, Sendable, Equatable, Identifiable {
             ?? "plan"
         famille = f
         titre = (try? c.decodeIfPresent(String.self, forKey: .titre))
+            ?? (try? c.decodeIfPresent(String.self, forKey: .libelle))
             ?? (try? c.decodeIfPresent(String.self, forKey: .nom))
             ?? Self.titreParDefaut(f)
         description = (try? c.decodeIfPresent(String.self, forKey: .description)) ?? Self.descriptionParDefaut(f)
         niveau = min(2, max(0, (try? c.decodeIfPresent(Int.self, forKey: .niveau)) ?? 1))
-        verrouilleParLaTour = try? c.decodeIfPresent(Bool.self, forKey: .verrouilleParLaTour)
+        verrouilleParLaTour = (try? c.decodeIfPresent(Bool.self, forKey: .verrouilleParLaTour))
+            ?? (try? c.decodeIfPresent(Bool.self, forKey: .verrouille))
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1076,9 +1209,13 @@ extension ClientAPI {
     public func ideesIncubateur() async throws -> [IdeeIncubateur] {
         let d = try await brut("api/incubateur", delai: 15)
         if let liste = try? JSONDecoder().decode([IdeeIncubateur].self, from: d) { return liste }
-        struct Enveloppe: Decodable { var idees: [IdeeIncubateur]?; var items: [IdeeIncubateur]? }
+        struct Enveloppe: Decodable {
+            var elements: [IdeeIncubateur]?
+            var idees: [IdeeIncubateur]?
+            var items: [IdeeIncubateur]?
+        }
         if let env = try? JSONDecoder().decode(Enveloppe.self, from: d) {
-            return env.idees ?? env.items ?? []
+            return env.elements ?? env.idees ?? env.items ?? []
         }
         return []
     }
@@ -1086,11 +1223,18 @@ extension ClientAPI {
     public func creerIdeeIncubateur(texte: String, id: String? = nil, domaine: String? = nil) async throws -> IdeeIncubateur {
         var corps: [String: Any] = ["texte": texte]
         if let id { corps["id"] = id }
-        if let domaine { corps["domaine"] = domaine }
+        if let domaine {
+            corps["domaine"] = domaine
+            corps["categorieVie"] = domaine
+        }
         let d = try await brut("api/incubateur", methode: "POST",
                                corps: try JSONSerialization.data(withJSONObject: corps), delai: 15)
-        struct Enveloppe: Decodable { var idee: IdeeIncubateur?; var item: IdeeIncubateur? }
-        if let env = try? JSONDecoder().decode(Enveloppe.self, from: d), let i = env.idee ?? env.item { return i }
+        struct Enveloppe: Decodable {
+            var element: IdeeIncubateur?
+            var idee: IdeeIncubateur?
+            var item: IdeeIncubateur?
+        }
+        if let env = try? JSONDecoder().decode(Enveloppe.self, from: d), let i = env.element ?? env.idee ?? env.item { return i }
         if let i = try? JSONDecoder().decode(IdeeIncubateur.self, from: d), !i.texte.isEmpty { return i }
         return IdeeIncubateur(id: id ?? UUID().uuidString, texte: texte, creeA: Date().millis, domaine: domaine)
     }

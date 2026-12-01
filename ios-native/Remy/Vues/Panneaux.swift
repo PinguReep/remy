@@ -700,8 +700,10 @@ struct JourneeEtendue: View {
                         .font(Police.texte(12, .semibold))
                         .foregroundStyle(filtreDomaine == nil ? Palette.fond : Palette.encre2)
                         .padding(.horizontal, 12)
-                        .frame(minHeight: 34)
+                        .padding(.vertical, 7)
                         .background(filtreDomaine == nil ? Palette.encre : Palette.fond2, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
@@ -718,8 +720,10 @@ struct JourneeEtendue: View {
                         }
                         .foregroundStyle(sel ? .white : Palette.encre)
                         .padding(.horizontal, 11)
-                        .frame(minHeight: 34)
+                        .padding(.vertical, 7)
                         .background(sel ? c : Palette.fond2, in: Capsule())
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }

@@ -248,12 +248,12 @@ priorites.enregistrerPriorites([
 }
 // Pistes d'incubateur fictives si le module serveur est présent sur cette branche.
 try {
-  const incMod = await import("../../lib/incubateur.js");
-  const ajouter = incMod.ajouterIdee || incMod.creerIdee || incMod.ajouter;
+  const prod = await import("../../lib/productivite.js");
+  const ajouter = prod.ajouterIncubateur || prod.ajouterIdee || prod.creerIdee;
   if (typeof ajouter === "function") {
-    ajouter({ id: "inc-1", texte: "Série limitée bougies cèdre & figue pour l'hiver", domaine: "travail" });
-    ajouter({ id: "inc-2", texte: "Session acoustique filmée à l'atelier", domaine: "musique" });
-    ajouter({ id: "inc-3", texte: "Carnet d'adresses céramistes à Porto", domaine: "bonheur" });
+    ajouter({ id: "inc-1", texte: "Série limitée bougies cèdre & figue pour l'hiver", categorieVie: "travail" });
+    ajouter({ id: "inc-2", texte: "Session acoustique filmée à l'atelier", categorieVie: "musique" });
+    ajouter({ id: "inc-3", texte: "Carnet d'adresses céramistes à Porto", categorieVie: "bonheur" });
   }
 } catch {}
 console.log("seed ok");

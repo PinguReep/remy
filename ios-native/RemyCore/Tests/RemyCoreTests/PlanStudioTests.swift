@@ -104,4 +104,75 @@ final class PlanStudioTests: XCTestCase {
         XCTAssertEqual(GenreCapture.deviner("Appeler le garage"), .tache)
         XCTAssertEqual(GenreCapture.deviner("Un clip en noir pour le prochain son"), .idee)
     }
+
+    func testContratsServeurHorairesFocusBasculeEtAutonomie() throws {
+        let horaireServeur = #"""
+        {
+          "id": "musique",
+          "nom": "Musique & Studio",
+          "categorieVie": "musique",
+          "plages": {
+            "monday": [],
+            "tuesday": [{"start": "18:30", "end": "21:30"}],
+            "wednesday": [],
+            "thursday": [{"start": "18:30", "end": "21:30"}],
+            "friday": [],
+            "saturday": [{"start": "14:00", "end": "19:00"}],
+            "sunday": [{"start": "14:00", "end": "19:00"}]
+          }
+        }
+        """#
+        let h = try JSONDecoder().decode(HoraireNomme.self, from: Data(horaireServeur.utf8))
+        XCTAssertEqual(h.domaine, "musique")
+        XCTAssertEqual(h.domaineVie, .musique)
+        XCTAssertEqual(h.plages.count, 2)
+        XCTAssertEqual(h.plages.first?.jours, [2, 4])
+        let reencode = try JSONEncoder().encode(h)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: reencode) as? [String: Any])
+        XCTAssertEqual(obj["categorieVie"] as? String, "musique")
+        let plagesObj = try XCTUnwrap(obj["plages"] as? [String: [[String: String]]])
+        XCTAssertEqual(plagesObj["tuesday"]?.first?["start"], "18:30")
+        XCTAssertEqual(plagesObj["monday"]?.count, 0)
+
+        let focusServeur = #"""
+        {
+          "id": "f1",
+          "tacheId": "t1",
+          "tacheTitre": "Finaliser la démo",
+          "mode": "domino5",
+          "prevuMin": 5,
+          "debutA": 1764594000000,
+          "finPrevueA": 1764594300000,
+          "active": true
+        }
+        """#
+        let focus = try JSONDecoder().decode(SessionFocus.self, from: Data(focusServeur.utf8))
+        XCTAssertEqual(focus.titre, "Finaliser la démo")
+        XCTAssertEqual(focus.dureeMin, 5)
+        XCTAssertTrue(focus.actif)
+        XCTAssertTrue(focus.estDomino)
+
+        let basculeMotion = #"""
+        {"source":"motion","tachesOuvertes":14,"projetsCount":3,"dernierImport":{"etat":"fait"}}
+        """#
+        let apM = try JSONDecoder().decode(ApercuBascule.self, from: Data(basculeMotion.utf8))
+        XCTAssertEqual(apM.tachesCount, 14)
+        XCTAssertTrue(apM.dejaImporte)
+        XCTAssertTrue(apM.peutDefaire)
+
+        let basculeGoogle = #"""
+        {"source":"google","aVenirCount":9,"recurrentsCount":2}
+        """#
+        let apG = try JSONDecoder().decode(ApercuBascule.self, from: Data(basculeGoogle.utf8))
+        XCTAssertEqual(apG.evenementsCount, 9)
+        XCTAssertEqual(apG.recurrentesCount, 2)
+        XCTAssertFalse(apG.dejaImporte)
+
+        let autonomieJson = #"""
+        {"famille":"agenda_externe","libelle":"Agenda partagé","niveau":0,"verrouille":true}
+        """#
+        let regle = try JSONDecoder().decode(RegleAutonomie.self, from: Data(autonomieJson.utf8))
+        XCTAssertEqual(regle.titre, "Agenda partagé")
+        XCTAssertEqual(regle.verrouilleParLaTour, true)
+    }
 }

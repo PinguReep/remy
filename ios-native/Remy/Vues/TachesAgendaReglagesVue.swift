@@ -10,7 +10,6 @@ import RemyCore
 struct TachesAgendaReglagesVue: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var fermer
-    @Environment(\.openURL) private var ouvrirURL
 
     @State private var reglages: Reglages?
     @State private var apercuMotion: ApercuBascule?
@@ -48,6 +47,12 @@ struct TachesAgendaReglagesVue: View {
                         .foregroundStyle(Palette.encre2)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4)
+
+                    if chargement && reglages == nil {
+                        Squelette(largeurs: [0.5, 0.85, 0.7])
+                            .padding(18)
+                            .carte(rayon: 20)
+                    }
 
                     blocSourceTaches
                         .repere("Source des tâches", dans: .tachesAgenda)
@@ -436,7 +441,8 @@ struct TachesAgendaReglagesVue: View {
             defer { actionEnCours = nil }
             do {
                 let retour = defaire ? try await app.api.defaireBascule(source) : try await app.api.lancerBascule(source)
-                if source == "motion" { apercuMotion = retour } else { apercuGoogle = retour }
+                let frais = try? await app.api.apercuBascule(source)
+                if source == "motion" { apercuMotion = frais ?? retour } else { apercuGoogle = frais ?? retour }
                 reglages = try? await app.api.reglages()
                 Haptique.succes()
                 _ = app.dire(retour.message ?? (defaire ? "Reprise annulée : source précédente restaurée." : "Reprise terminée dans Rémy."))

@@ -510,8 +510,9 @@ struct SoulagerSemaineVue: View {
                         Button {
                             Haptique.leger()
                             Task {
-                                _ = await app.incubateur.ajouter(t.titre, domaine: t.horaire)
-                                _ = await app.tableau.terminer(id: t.id, titre: t.titre)
+                                if await app.incubateur.ajouter(t.titre, domaine: t.horaire) {
+                                    _ = await app.tableau.terminer(id: t.id, titre: t.titre)
+                                }
                             }
                         } label: {
                             Label("Incuber", systemImage: "lightbulb")
