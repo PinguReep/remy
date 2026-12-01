@@ -377,11 +377,12 @@ public final class RituelModel {
         }
     }
 
-    /// La ligne du soir (facultative), rangée pour la réflexion de nuit.
+    /// La ligne du soir (facultative) et les jauges 30 s, rangées pour la réflexion de nuit.
     @discardableResult
-    public func rangerBilan(_ ressenti: String) async -> Bool {
+    public func rangerBilan(_ ressenti: String, energie: Int? = nil, motivation: Int? = nil, avancement: String? = nil) async -> Bool {
         do {
-            let r = try await api.envoyerBilan(ressenti.trimmingCharacters(in: .whitespacesAndNewlines))
+            let r = try await api.envoyerBilan(ressenti.trimmingCharacters(in: .whitespacesAndNewlines),
+                                               energie: energie, motivation: motivation, avancement: avancement)
             bilanRange = true
             _ = app?.dire(r.phrase ?? "Bilan rangé : Rémy le relira cette nuit.")
             return true

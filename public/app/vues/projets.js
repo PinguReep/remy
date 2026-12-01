@@ -6,7 +6,7 @@
 // s'écrit avec des identifiants fixés ici : un geste rejoué n'est pas doublé.
 import { api, ecrire, remplacer, supprimer, nouvelId, seg, sait } from "../api.js";
 import { h, ajouterA, vider, icone, bouton, dire, direErreur, squelette, blocErreur, vide, confirmer, demanderTexte, duree, heure, occupe, feuille, local, texteErreur } from "../ui.js";
-import { couleurProjet } from "../couleurs.js";
+import { couleurProjet, infoDomaine } from "../couleurs.js";
 import { extraire } from "../analyse/dates.js";
 import { articles as articlesDe } from "../analyse/genre.js";
 import { resumeEtat, depuis, cheminEtat } from "../analyse/conversations.js";
@@ -33,8 +33,9 @@ let tri = null; // la feuille du tri des rappels (#/projets/rappels/tri l'ouvre 
 let hist = null; // l'historique affiché (filtre, pages)
 
 function vides() {
-  return { projets: null, erreurProjets: null, projetsLus: 0, dossiers: null, listes: null, rappels: null, etiquettes: null, dashboard: null, conversations: null, arbre: null, erreurArbre: null };
+  return { projets: null, erreurProjets: null, projetsLus: 0, dossiers: null, listes: null, rappels: null, etiquettes: null, incubateur: null, dashboard: null, reglages: null, conversations: null, arbre: null, erreurArbre: null };
 }
+const enModeRemy = () => donnees.reglages?.sourceTaches === "remy" || donnees.dashboard?.systeme?.taches === "remy";
 
 export default {
   async monter(el, args, contexte) {
@@ -60,16 +61,19 @@ export default {
           dessinerMaitre();
         }
       } });
+    refs.phares = h("div", { class: "zone-phares" });
     refs.maitre = h("nav", { class: "maitre", id: "projets-maitre", "aria-label": "Projets et carnet" }, squelette([0.7, 0.5, 0.8, 0.6]));
     refs.detail = h("section", { class: "detail" });
     refs.grille = h("div", { class: "maitre-detail" }, h("div", null, h("div", { class: "recherche-champ", style: { marginBottom: "12px" } }, icone("recherche"), refs.recherche, h("span", { class: "kbd" }, "/")), refs.maitre), refs.detail);
     vider(el,
       h("header", { class: "entete-ecran" },
-        h("div", { class: "titres" }, h("div", { class: "sur-titre" }, "Où tu mets ton énergie"), h("h1", { class: "titre-ecran" }, "Projets")),
+        h("div", { class: "titres" }, h("div", { class: "sur-titre" }, "Où tu mets ton énergie"), h("h1", { class: "titre-ecran" }, "Projets & Incubateur")),
         h("div", { class: "actions-entete" },
+          bouton("Incubateur", { classe: "papier", icone: "incubateur", onclick: () => aller("incubateur") }),
           bouton("Nouvelle liste", { classe: "papier", icone: "liste", onclick: nouvelleListe }),
           bouton("Nouveau dossier", { classe: "papier", icone: "dossier", onclick: () => nouveauDossier(null) }),
           bouton("Noter", { classe: "plein", icone: "plus", kbd: "N", onclick: () => ctx.noter() }))),
+      refs.phares,
       refs.grille);
     lireAnnexes();
     await charger();
@@ -106,8 +110,17 @@ const ouvert = (type, id) => selection?.type === type && (selection.id || null) 
 
 async function charger({ discret = false } = {}) {
   const sinon = (capacite, chemin) => (sait(capacite) ? api(chemin) : Promise.resolve(null));
-  const [p, d, l, r, e] = await Promise.allSettled([sinon("projets-v1", "/api/projets"), sinon("dossiers-v1", "/api/dossiers"), api("/api/listes"), api("/api/rappels"), sinon("etiquettes-v1", "/api/etiquettes")]);
+  const [p, d, l, r, e, inc, reg] = await Promise.allSettled([
+    sinon("projets-v1", "/api/projets"),
+    sinon("dossiers-v1", "/api/dossiers"),
+    api("/api/listes"),
+    api("/api/rappels"),
+    sinon("etiquettes-v1", "/api/etiquettes"),
+    sinon("incubateur-v1", "/api/incubateur"),
+    api("/api/reglages", { delai: 8000 }),
+  ]);
   const erreurs = [p, d, l, r].filter((x) => x.status === "rejected").map((x) => x.reason);
+  if (reg.status === "fulfilled" && reg.value) donnees.reglages = reg.value;
   if (p.status === "fulfilled") {
     if (p.value) {
       donnees.projets = p.value;
@@ -122,12 +135,20 @@ async function charger({ discret = false } = {}) {
     donnees.etiquettes = e.value?.etiquettes || [];
     retenirEtiquettes(donnees.etiquettes);
   }
+  if (inc.status === "fulfilled" && inc.value) {
+    donnees.incubateur = Array.isArray(inc.value.elements)
+      ? inc.value.elements
+      : Array.isArray(inc.value.idees)
+        ? inc.value.idees
+        : (Array.isArray(inc.value) ? inc.value : []);
+  }
   if (erreurs.length === 4) {
     vider(refs.maitre, blocErreur(erreurs[0], () => charger()));
     vider(refs.detail);
     return;
   }
   if (erreurs.length && !discret) direErreur(erreurs[0], () => charger(), "Une partie du carnet n'a pas pu être lue");
+  dessinerPhares();
   dessinerMaitre();
   dessinerDetail();
   chargerArbre({ frais: discret });
@@ -192,13 +213,14 @@ function groupeMotion(ok) {
     occupe(b, () => charger({ discret: true }));
   } });
   let etat = null;
-  if (!sait("projets-v1") && !p) etat = h("p", { class: "aide" }, "Ta tour n'a pas encore la mise à jour qui lit tes projets Motion.");
+  const remyActif = enModeRemy();
+  if (!sait("projets-v1") && !p) etat = h("p", { class: "aide" }, "Ta tour n'a pas encore la mise à jour qui lit tes projets.");
   else if (err && err.nature !== "auth") etat = h("div", { class: "projets-etat" }, h("p", { class: "aide" }, p ? `${texteErreur(err)} Voici les derniers lus.` : texteErreur(err)), reessayer());
-  else if (p?.motion === false) etat = h("p", { class: "aide" }, "Motion n'est pas branché sur ta tour : tes projets s'afficheront ici dès qu'il le sera.");
+  else if (p?.motion === false) etat = h("p", { class: "aide" }, remyActif ? "Aucun projet actif." : "Motion n'est pas branché sur ta tour : tes projets s'afficheront ici dès qu'il le sera.");
   else if (!p) etat = squelette([0.7, 0.5]);
-  else if (!projets.length) etat = h("p", { class: "aide" }, "Aucun projet ouvert dans Motion.");
+  else if (!projets.length) etat = h("p", { class: "aide" }, remyActif ? "Aucun projet actif pour l'instant." : "Aucun projet ouvert dans Motion.");
   const dossiers = donnees.dossiers || [];
-  return h("div", { class: "groupe" }, h("h2", { class: "titre-section" }, "Projets Motion", projets.length ? h("span", { class: "compte" }, String(projets.length)) : null),
+  return h("div", { class: "groupe" }, h("h2", { class: "titre-section" }, remyActif ? "Projets actifs" : "Projets Motion", projets.length ? h("span", { class: "compte" }, String(projets.length)) : null),
     etat,
     p?.motion !== false ? projets.flatMap((x) => [ok(x.nom) ? element("motion", x.id, x.nom, null, {
       couleur: couleurProjet(x.nom),
@@ -229,7 +251,16 @@ function dessinerMaitre() {
   if (filtre.trim()) return dessinerRecherche();
   const ok = () => true;
   const dossiers = donnees.dossiers || [];
-  const groupes = [groupeMotion(ok)];
+  const ideesIncubateur = ideesIncubateurUnifiees();
+  const groupes = [
+    h("div", { class: "groupe" },
+      h("h2", { class: "titre-section" }, "Incubateur", ideesIncubateur.length ? h("span", { class: "compte" }, String(ideesIncubateur.length)) : null),
+      element("incubateur", null, "Incubateur d'idées", ideesIncubateur.length || null, {
+        icone: "incubateur",
+        meta: petit("Pistes en maturation · zéro pollution d'agenda"),
+      })),
+    groupeMotion(ok),
+  ];
   if (sait("dossiers-v1") || donnees.dossiers) {
     const idees = dossiers.find((d) => d.id === "idees");
     const racines = arbre(null, 0, ok, dossiers).filter(Boolean);
@@ -237,7 +268,7 @@ function dessinerMaitre() {
       ok("Idées") ? element("dossier", "idees", idees?.nom || "Idées", idees?.notes?.filter((n) => !n.fait).length || null, { icone: "ampoule" }) : null,
       racines,
       donnees.dossiers && !C.enfants(dossiers, null).some((d) => d.id !== "idees")
-        ? h("p", { class: "aide projets-note" }, "Catégories, idées, sous-projets sans Motion : « Nouveau dossier » ici, ou « Projet » dans Noter.") : null));
+        ? h("p", { class: "aide projets-note" }, enModeRemy() ? "Catégories, idées, sous-projets : « Nouveau dossier » ici, ou « Projet » dans Noter." : "Catégories, idées, sous-projets sans Motion : « Nouveau dossier » ici, ou « Projet » dans Noter.") : null));
   }
   const listes = donnees.listes || [];
   groupes.push(h("div", { class: "groupe" }, h("h2", { class: "titre-section" }, "Listes"),
@@ -274,6 +305,7 @@ function allerA(requete) {
   const ok = (...noms) => noms.some((n) => normaliser(n).includes(q));
   const memoire = donnees.dashboard?.memoire;
   return [
+    ok("Incubateur", "Idées") ? element("incubateur", null, "Incubateur d'idées", ideesIncubateurUnifiees().length || null, { icone: "incubateur" }) : null,
     ok("Toutes les listes") ? element("listes", null, "Toutes les listes", (donnees.listes || []).length || null, { icone: "grille" }) : null,
     ok("Rappels") ? element("rappels", null, "Rappels", (donnees.rappels || []).filter((r) => !r.fait).length || null, { icone: "cloche", courant: selection?.type === "rappels" }) : null,
     ok("Catégories", "Étiquettes") ? element("categories", null, "Catégories", donnees.etiquettes?.length || null, { icone: "curseurs" }) : null,
@@ -353,12 +385,14 @@ function retourMobile() {
 
 function dessinerDetail() {
   if (!refs.detail) return;
+  dessinerPhares();
   if (!selection) {
-    vider(refs.detail, h("section", { class: "carte" }, vide("Choisis à gauche", "Un projet, un dossier, une liste ou tes rappels. N pour noter quelque chose n'importe où. Clic droit, ou Maj+F10 au clavier, sur une ligne : ses gestes.")));
+    vider(refs.detail, vueEnsembleProjets());
     return;
   }
   const { type, id } = selection;
   try {
+    if (type === "incubateur") return detailIncubateur();
     if (type === "motion") return detailMotion(id);
     if (type === "dossier") return detailDossier(id);
     if (type === "listes") return detailListes();
@@ -425,12 +459,13 @@ function detailMotion(id) {
     return vider(refs.detail, h("section", { class: "carte" }, squelette()));
   }
   const p = donnees.projets?.projets?.find((x) => x.id === id);
-  if (!p) return vider(refs.detail, h("section", { class: "carte" }, vide("Projet introuvable", "Il a peut-être été archivé dans Motion.")));
+  const remyActif = enModeRemy();
+  if (!p) return vider(refs.detail, h("section", { class: "carte" }, vide("Projet introuvable", remyActif ? "Il a peut-être été archivé." : "Il a peut-être été archivé dans Motion.")));
   const dossiers = donnees.dossiers || [];
   const sous = C.enfants(dossiers, `motion:${p.id}`);
   const taches = C.tachesHorsSousProjets(p, dossiers);
   const avecDossiers = sait("dossiers-v1");
-  vider(refs.detail, carteDetail("Projet Motion", p.nom, [
+  vider(refs.detail, carteDetail(remyActif ? "Projet actif" : "Projet Motion", p.nom, [
     bouton("En parler à Rémy", { classe: "papier petit", icone: "remy", titre: "Prépare la question dans une nouvelle conversation, sans l'envoyer", onclick: () => enParler(p) }),
     avecDossiers ? bouton("Sous-projet", { classe: "papier petit", icone: "plus", onclick: () => nouveauDossier(`motion:${p.id}`) }) : null],
   ficheDuNoeud(`motion:${p.id}`, p.nom),
@@ -443,9 +478,9 @@ function detailMotion(id) {
     titreSection("Sous-projets", sous.length),
     sous.length ? h("ul", { class: "liste" }, sous.map(ligneDossier)) : null,
     h("button", { type: "button", class: "btn texte projets-ajout", onclick: () => nouveauDossier(`motion:${p.id}`) }, icone("plus"), h("span", { class: "lib" }, "Nouveau sous-projet")),
-    h("p", { class: "aide" }, "Les sous-projets vivent dans Remy : l'API Motion n'a pas de hiérarchie."),
+    !remyActif ? h("p", { class: "aide" }, "Les sous-projets vivent dans Remy : l'API Motion n'a pas de hiérarchie.") : null,
   ] : null,
-  titreSection("Tâches Motion", taches.length),
+  titreSection(remyActif ? "Tâches actives" : "Tâches Motion", taches.length),
   taches.length ? h("ul", { class: "liste" }, taches.map((t) => ligneTacheMotion(t, p.nom, { noeud: `motion:${p.id}`, dans: null })))
     : vide(null, "Aucune tâche ouverte hors sous-projets.")));
 }
@@ -546,7 +581,7 @@ function ligneTacheRangee(t, d) {
 const actionsDossier = (d) => d.id === "idees" ? [] : [
   { libelle: "Nouveau sous-projet", icone: "plus", faire: () => nouveauDossier(d.id) },
   { libelle: "Renommer", icone: "crayon", faire: () => renommerDossier(d) },
-  C.peutAllerDansMotion(d) && sait("projets-v1") ? { libelle: "Aussi dans Motion…", icone: "pile", faire: () => aussiDansMotion(d) } : null,
+  !enModeRemy() && C.peutAllerDansMotion(d) && sait("projets-v1") ? { libelle: "Aussi dans Motion…", icone: "pile", faire: () => aussiDansMotion(d) } : null,
   { libelle: "Supprimer", icone: "corbeille", danger: true, faire: () => supprimerDossier(d) },
 ];
 
@@ -574,7 +609,7 @@ function detailDossier(id) {
   const parentNom = d.parent?.startsWith("motion:") ? donnees.projets?.projets?.find((p) => `motion:${p.id}` === d.parent)?.nom : donnees.dossiers.find((x) => x.id === d.parent)?.nom;
   const notes = [...(d.notes || [])].sort((a, b) => Number(a.fait) - Number(b.fait));
   const taches = C.tachesRangees(d, donnees.projets?.projets || [], journee());
-  const motionBtn = C.peutAllerDansMotion(d) && sait("projets-v1")
+  const motionBtn = !enModeRemy() && C.peutAllerDansMotion(d) && sait("projets-v1")
     ? bouton("Aussi dans Motion…", { classe: "papier petit", icone: "pile", titre: "Faire de ce dossier un projet Motion", onclick: (e) => aussiDansMotion(d, e.currentTarget) }) : null;
   vider(refs.detail, carteDetail(d.id === "idees" ? "Rien n'est planifié" : parentNom ? `Dans « ${parentNom} »` : d.projetMotion ? "Dossier, aussi dans Motion" : "Dossier", d.nom,
     d.id === "idees" ? null : [
@@ -765,23 +800,51 @@ function detailListes() {
   vider(refs.detail, carteDetail("Carnet", "Listes", [plus], tuiles));
 }
 
+const estListeVirtuelleV2 = (l) => Boolean(l?.id && String(l.id).startsWith("liste-") && sait("listes-v1"));
+const estArticleV2 = (l, e) => estListeVirtuelleV2(l) || Boolean(e?.id && String(e.id).startsWith("art-") && sait("listes-v1"));
+
+function decouperMultiArticles(brut) {
+  const viaGenre = articlesDe(brut);
+  if (viaGenre.length > 1) return viaGenre;
+  const morceaux = String(brut || "").split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+  return morceaux.length ? morceaux : [String(brut || "").trim()].filter(Boolean);
+}
+
 function detailListe(id) {
   if (!donnees.listes) return vider(refs.detail, h("section", { class: "carte" }, squelette()));
   const l = donnees.listes.find((x) => x.id === id);
   if (!l) return vider(refs.detail, h("section", { class: "carte" }, vide("Liste introuvable", "Elle a peut-être été supprimée.")));
-  const champ = h("input", { class: "champ", type: "text", placeholder: "Ajouter un article…", "aria-label": "Ajouter des articles (tomates, lait)" });
+  const champ = h("input", { class: "champ", type: "text", placeholder: "Ajouter un ou plusieurs articles (ex. : basilic, mozzarella, pâtes)…", "aria-label": "Ajouter des articles (tomates, lait)" });
   const ajouter = async () => {
     const brut = champ.value.trim();
     if (!brut) return champ.focus();
-    const textes = articlesDe(brut);
+    const textes = decouperMultiArticles(brut);
     const base = Math.max(-1, ...(l.elements || []).map((e) => e.ordre ?? -1)) + 1;
-    const nouveaux = (textes.length ? textes : [brut]).map((t, i) => ({ id: nouvelId(), texte: t.slice(0, 300), fait: false, ordre: base + i }));
+    const nouveaux = textes.map((t, i) => ({ id: nouvelId(), texte: t.slice(0, 300), fait: false, ordre: base + i }));
     try {
-      const r = await ecrire(`/api/listes/${seg(l.id)}/elements`, { elements: nouveaux });
+      let deja = [];
+      let crees = nouveaux;
+      if (estListeVirtuelleV2(l)) {
+        const r = await ecrire("/api/listes/articles", { articles: textes.map((t) => t.slice(0, 200)), texte: textes.join(", "), liste: l.nom || "Courses" });
+        deja = r?.dejaLa || [];
+        crees = r?.ajoutes || r?.articles || [];
+      } else {
+        try {
+          const r = await ecrire(`/api/listes/${seg(l.id)}/elements`, { elements: nouveaux });
+          deja = r?.dejaLa || [];
+          const ecartes = new Set(deja.map((x) => x.id));
+          crees = nouveaux.filter((x) => !ecartes.has(x.id));
+        } catch (err) {
+          if (err?.statut === 404 && sait("listes-v1")) {
+            const r = await ecrire("/api/listes/articles", { articles: textes.map((t) => t.slice(0, 200)), texte: textes.join(", "), liste: l.nom || "Courses" });
+            deja = r?.dejaLa || [];
+            crees = r?.ajoutes || r?.articles || [];
+          } else {
+            throw err;
+          }
+        }
+      }
       champ.value = "";
-      const deja = r?.dejaLa || [];
-      const ecartes = new Set(deja.map((x) => x.id));
-      const crees = nouveaux.filter((x) => !ecartes.has(x.id));
       await recharger();
       refs.detail.querySelector(".projets-ajout-article input")?.focus();
       // Déjà à prendre : dit, pas recréé ; « Annuler » ne retire que les nouveaux.
@@ -794,10 +857,11 @@ function detailListe(id) {
   const tri = (a, b) => (a.ordre ?? 0) - (b.ordre ?? 0);
   const aPrendre = (l.elements || []).filter((e) => !e.fait).sort(tri);
   const pris = (l.elements || []).filter((e) => e.fait).sort(tri);
+  const virtuelle = estListeVirtuelleV2(l);
   vider(refs.detail, carteDetail("Liste", l.nom, [
     pris.length ? bouton(`Retirer les pris (${pris.length})`, { classe: "papier petit", onclick: (e) => occupe(e.currentTarget, () => retirerPris(l, pris)) }) : null,
-    bouton("", { classe: "texte icone", icone: "crayon", etiquette: "Renommer la liste", titre: "Renommer", onclick: () => renommerListe(l) }),
-    bouton("", { classe: "texte icone", icone: "corbeille", etiquette: "Supprimer la liste", titre: "Supprimer", onclick: () => supprimerListe(l) })],
+    !virtuelle ? bouton("", { classe: "texte icone", icone: "crayon", etiquette: "Renommer la liste", titre: "Renommer", onclick: () => renommerListe(l) }) : null,
+    !virtuelle ? bouton("", { classe: "texte icone", icone: "corbeille", etiquette: "Supprimer la liste", titre: "Supprimer", onclick: () => supprimerListe(l) }) : null],
     !(l.elements || []).length ? h("p", { class: "vide" }, "Rien dans cette liste. Écris en bas : « tomates, lait » en ajoute deux.") : null,
     aPrendre.length ? h("ul", { class: "liste" }, aPrendre.map((e) => ligneArticle(l, e))) : null,
     pris.length ? [titreSection("Pris", pris.length), h("ul", { class: "liste" }, pris.map((e) => ligneArticle(l, e)))] : null,
@@ -806,7 +870,10 @@ function detailListe(id) {
 
 async function retirerArticles(l, articles) {
   try {
-    for (const a of articles) await supprimer(`/api/listes/${seg(l.id)}/elements/${seg(a.id)}`);
+    for (const a of articles) {
+      if (estArticleV2(l, a)) await supprimer(`/api/listes/articles/${seg(a.id)}`);
+      else await supprimer(`/api/listes/${seg(l.id)}/elements/${seg(a.id)}`);
+    }
   } catch (err) {
     direErreur(err, null, "Pas tout retiré");
   }
@@ -814,7 +881,11 @@ async function retirerArticles(l, articles) {
 }
 async function remettreArticles(l, articles, message) {
   try {
-    for (const lot of C.lots(articles, 100)) await ecrire(`/api/listes/${seg(l.id)}/elements`, { elements: lot.map((e) => ({ id: e.id, texte: e.texte, fait: Boolean(e.fait), ordre: e.ordre ?? 0 })) });
+    if (estListeVirtuelleV2(l)) {
+      await ecrire("/api/listes/articles", { articles: articles.map((e) => e.texte), texte: articles.map((e) => e.texte).join(", "), liste: l.nom || "Courses" });
+    } else {
+      for (const lot of C.lots(articles, 100)) await ecrire(`/api/listes/${seg(l.id)}/elements`, { elements: lot.map((e) => ({ id: e.id, texte: e.texte, fait: Boolean(e.fait), ordre: e.ordre ?? 0 })) });
+    }
     if (message) dire(message, { genre: "succes" });
   } catch (err) {
     direErreur(err, () => remettreArticles(l, articles, message), "Pas remis");
@@ -823,7 +894,11 @@ async function remettreArticles(l, articles, message) {
 }
 async function retirerPris(l, pris) {
   try {
-    await ecrire(`/api/listes/${seg(l.id)}/retirer`, { ids: pris.map((x) => x.id) });
+    if (estListeVirtuelleV2(l)) {
+      for (const x of pris) await supprimer(`/api/listes/articles/${seg(x.id)}`);
+    } else {
+      await ecrire(`/api/listes/${seg(l.id)}/retirer`, { ids: pris.map((x) => x.id) });
+    }
     dire(C.phraseCochesRetires(pris.length), { genre: "succes", action: { libelle: "Annuler", faire: () => remettreArticles(l, pris) } });
     recharger();
   } catch (err) {
@@ -837,7 +912,11 @@ function ligneArticle(l, e) {
     const fait = !e.fait;
     caseB.setAttribute("aria-checked", String(fait));
     try {
-      await remplacer(`/api/listes/${seg(l.id)}/elements/${seg(e.id)}`, { texte: e.texte, fait, ordre: e.ordre ?? 0 });
+      if (estArticleV2(l, e)) {
+        await api(`/api/listes/articles/${seg(e.id)}`, { methode: "PATCH", corps: { texte: e.texte, fait } });
+      } else {
+        await remplacer(`/api/listes/${seg(l.id)}/elements/${seg(e.id)}`, { texte: e.texte, fait, ordre: e.ordre ?? 0 });
+      }
       e.fait = fait;
       dessinerDetail();
       dessinerMaitre();
@@ -848,7 +927,11 @@ function ligneArticle(l, e) {
   });
   const retirer = (btn) => occupe(btn, async () => {
     try {
-      await supprimer(`/api/listes/${seg(l.id)}/elements/${seg(e.id)}`);
+      if (estArticleV2(l, e)) {
+        await supprimer(`/api/listes/articles/${seg(e.id)}`);
+      } else {
+        await supprimer(`/api/listes/${seg(l.id)}/elements/${seg(e.id)}`);
+      }
       l.elements = l.elements.filter((x) => x.id !== e.id);
       dessinerDetail();
       dessinerMaitre();
@@ -1124,7 +1207,7 @@ function dessinerHistorique() {
     corps = C.groupesHistorique(hist.entrees).map((g) => [titreSection(g.titre), h("ul", { class: "liste" }, g.entrees.map(ligneHistorique))]);
   }
   const suite = hist.suite && hist.entrees.length ? h("button", { type: "button", class: "btn texte large projets-plus-ancien", onclick: (e) => plusAncien(e.currentTarget) }, h("span", { class: "lib" }, "Plus ancien")) : null;
-  vider(refs.detail, carteDetail("Ce qui a été écrit dans Motion et l'agenda", "Historique", null, filtres, corps, suite));
+  vider(refs.detail, carteDetail(enModeRemy() ? "Ce qui a été écrit dans ton planning et ton agenda" : "Ce qui a été écrit dans Motion et l'agenda", "Historique", null, filtres, corps, suite));
 }
 
 // --- Ce que Rémy a compris (verrou-v1) ---
@@ -1210,4 +1293,260 @@ function detailHistorique() {
     return;
   }
   dessinerHistorique();
+}
+
+// --- Projets phares (~3 actifs max), Incubateur & Courses rapides ---
+
+function ideesIncubateurUnifiees() {
+  if (Array.isArray(donnees.incubateur)) {
+    return donnees.incubateur.filter((x) => !x.promue && !x.archivee);
+  }
+  const ideesDossier = (donnees.dossiers || []).find((d) => d.id === "idees");
+  return (ideesDossier?.notes || []).filter((n) => !n.fait).map((n) => ({
+    id: n.id,
+    titre: n.texte,
+    creeA: n.creeA || null,
+    source: "dossier-idees",
+  }));
+}
+
+function projetsPharesActifs() {
+  const tous = (donnees.projets?.projets || []).filter((p) => !p.fini && (p.ouvertes > 0 || (p.liste || []).length > 0));
+  return tous;
+}
+
+function dessinerPhares() {
+  if (!refs.phares) return;
+  const actifs = projetsPharesActifs();
+  if (!actifs.length && !donnees.dashboard?.systeme?.projetsActifsCount) {
+    vider(refs.phares);
+    return;
+  }
+  const totalActifs = donnees.dashboard?.systeme?.projetsActifsCount ?? actifs.length;
+  const disperse = Boolean(donnees.dashboard?.systeme?.alerteDispersion || totalActifs > 3);
+  const points = [0, 1, 2].map((i) => h("span", { class: i < Math.min(3, totalActifs) ? "actif" : "" }));
+  if (totalActifs > 3) points.push(h("span", { class: "trop", title: `${totalActifs} projets actifs (> 3)` }));
+
+  vider(refs.phares, h("section", { class: "banniere-phares", "aria-label": "Cap des 3 projets phares" },
+    h("div", { class: "phares-compteur" },
+      h("div", { class: "phares-points", "aria-hidden": "true" }, points),
+      h("div", null,
+        h("strong", { style: { display: "block", fontSize: "15px" } },
+          disperse
+            ? `${totalActifs} projets actifs en parallèle · Attention dispersée`
+            : `${totalActifs} projet${totalActifs > 1 ? "s" : ""} phare${totalActifs > 1 ? "s" : ""} en mouvement (cap idéal : ≤ 3)`),
+        h("span", { class: "aide" },
+          disperse
+            ? "Au-delà de 3 projets de front, tout avance au ralenti. Mets les pistes secondaires au chaud dans l'Incubateur."
+            : "Trois chantiers phares maximum protègent ton énergie profonde et tes soirées."))),
+    h("div", { class: "rangee" },
+      bouton("Ouvrir l'Incubateur", { classe: disperse ? "signal petit" : "papier petit", icone: "incubateur", onclick: () => aller("incubateur") }),
+      bouton("Voir dans le Studio", { classe: "texte petit", icone: "studio", onclick: () => ctx.aller("plan") })),
+    actifs.length ? h("div", { class: "phares-grille" }, actifs.slice(0, 4).map((p, idx) => {
+      const dom = infoDomaine(p.nom);
+      const coul = dom ? dom.couleur : couleurProjet(p.nom);
+      return h("a", { class: "carte-phare", href: `#/projets/motion/${encodeURIComponent(p.id)}` },
+        h("div", { class: "rangee", style: { justifyContent: "space-between", width: "100%" } },
+          h("span", { class: "puce-domaine", style: { "--domaine-couleur": coul, "--domaine-fond": `color-mix(in srgb, ${coul} 13%, transparent)` } },
+            icone(dom ? dom.icone : "cible"), dom ? dom.court : `Phare #${idx + 1}`),
+          idx >= 3 ? h("span", { class: "risque" }, "À mettre en pause ?") : null),
+        h("strong", { style: { fontSize: "15.5px", color: "var(--encre)" } }, p.nom),
+        h("span", { class: "aide" }, C.detailProjet(p)));
+    })) : null));
+}
+
+async function deposerIdeeIncubateur(texte, projet = null) {
+  const propre = String(texte || "").trim();
+  if (!propre) return;
+  if (sait("incubateur-v1")) {
+    const cree = await ecrire("/api/incubateur", { titre: propre, texte: propre, projet });
+    await recharger();
+    const idCree = cree?.element?.id || cree?.id || cree?.idee?.id;
+    dire(`« ${propre} » déposée dans l'Incubateur.`, {
+      genre: "succes",
+      action: idCree ? {
+        libelle: "Annuler",
+        faire: async () => {
+          await supprimer(`/api/incubateur/${seg(idCree)}`).catch(() => null);
+          await recharger();
+        },
+      } : null,
+    });
+    return;
+  }
+  const idNote = nouvelId();
+  await ecrire("/api/dossiers/idees/notes", { id: idNote, texte: propre });
+  await recharger();
+  dire(`« ${propre} » gardée dans Idées.`, {
+    genre: "succes",
+    action: {
+      libelle: "Annuler",
+      faire: async () => {
+        await supprimer(`/api/dossiers/idees/notes/${seg(idNote)}`).catch(() => null);
+        await recharger();
+      },
+    },
+  });
+}
+
+function detailIncubateur() {
+  const idees = ideesIncubateurUnifiees();
+  const chIdee = h("input", {
+    class: "champ",
+    type: "text",
+    placeholder: "Une idée de projet, une piste produit, un morceau… (zéro échéance, zéro bruit dans l'agenda)",
+    "aria-label": "Nouvelle idée pour l'Incubateur",
+  });
+  const soumettre = async (btn) => {
+    const txt = chIdee.value.trim();
+    if (!txt) return chIdee.focus();
+    await occupe(btn, async () => {
+      await deposerIdeeIncubateur(txt);
+      chIdee.value = "";
+    }).catch((err) => direErreur(err, null, "Idée pas enregistrée"));
+  };
+  chIdee.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      soumettre(null);
+    }
+  });
+
+  const promouvoir = (idee, btn) => occupe(btn, async () => {
+    if (sait("incubateur-v1") && idee.source !== "dossier-idees") {
+      await ecrire(`/api/incubateur/${seg(idee.id)}/promouvoir`, {});
+    } else {
+      await ecrire("/api/motion/apply", {
+        actions: [{ type: "creer", nom: idee.titre || idee.texte, duree: 45 }],
+        resume: "Promue depuis l'Incubateur",
+      });
+      if (idee.source === "dossier-idees") {
+        await remplacer(`/api/dossiers/idees/notes/${seg(idee.id)}`, { texte: idee.titre, fait: true }).catch(() => null);
+      }
+    }
+    await recharger();
+    dire(`« ${idee.titre || idee.texte} » promue en tâche active !`, { genre: "succes" });
+  }).catch((err) => direErreur(err, null, "Promotion impossible"));
+
+  const ecarter = (idee, btn) => occupe(btn, async () => {
+    const sauvegarde = { titre: idee.titre || idee.texte, projet: idee.projet || null };
+    if (sait("incubateur-v1") && idee.source !== "dossier-idees") {
+      await supprimer(`/api/incubateur/${seg(idee.id)}`);
+    } else {
+      await supprimer(`/api/dossiers/idees/notes/${seg(idee.id)}`);
+    }
+    await recharger();
+    dire(`« ${sauvegarde.titre} » retirée de l'Incubateur.`, {
+      action: {
+        libelle: "Annuler",
+        faire: () => deposerIdeeIncubateur(sauvegarde.titre, sauvegarde.projet),
+      },
+    });
+  }).catch((err) => direErreur(err, null, "Suppression impossible"));
+
+  vider(refs.detail, carteDetail("Maturation calme", "Incubateur d'idées", [
+    bouton("Revue avec Rémy", {
+      classe: "papier petit",
+      icone: "remy",
+      onclick: () => {
+        local.ecrire("remy-question", { texte: "Faisons le tri de mon Incubateur : quelle idée mérite de passer en projet phare maintenant, et lesquelles garder pour plus tard ?", a: Date.now() });
+        ctx.aller("remy/nouvelle");
+      },
+    }),
+  ],
+  h("p", { class: "aide" }, "Toutes les envies et pistes qui méritent de mûrir sans encombrer ta semaine ni tes 3 projets phares. Quand l'une d'elles devient évidente, promeus-la en un clic."),
+  h("div", { class: "ajout-ligne", style: { marginTop: "12px" } },
+    icone("incubateur"),
+    chIdee,
+    bouton("Incuber", { classe: "plein", icone: "plus", onclick: (ev) => soumettre(ev.currentTarget) })),
+  idees.length
+    ? h("div", { class: "incubateur-grille" }, idees.map((idObj) => {
+        const titreIdee = idObj.titre || idObj.texte || "Idée";
+        const dom = infoDomaine(idObj.projet || titreIdee);
+        return h("article", { class: "carte-idee-incubateur" },
+          dom ? h("span", { class: "puce-domaine", style: { "--domaine-couleur": dom.couleur, "--domaine-fond": dom.fond, alignSelf: "flex-start" } }, icone(dom.icone), dom.court) : null,
+          h("div", { class: "idee-texte" }, titreIdee),
+          idObj.note ? h("p", { class: "aide" }, idObj.note) : null,
+          h("div", { class: "rangee", style: { flexWrap: "wrap", gap: "6px", marginTop: "4px" } },
+            bouton("Promouvoir en tâche", { classe: "signal petit", icone: "eclair", onclick: (ev) => promouvoir(idObj, ev.currentTarget) }),
+            bouton("Creuser", {
+              classe: "papier petit",
+              icone: "remy",
+              onclick: () => {
+                local.ecrire("remy-question", { texte: `Aide-moi à découper cette idée de l'Incubateur en un premier livrable simple : « ${titreIdee} ».`, a: Date.now() });
+                ctx.aller("remy/nouvelle");
+              },
+            }),
+            bouton("Écarter", { classe: "texte petit", icone: "corbeille", onclick: (ev) => ecarter(idObj, ev.currentTarget) })));
+      }))
+    : vide("Incubateur paisible", "Dépose ici toute idée qui te traverse l'esprit : ton agenda reste limpide, rien ne se perd.")));
+}
+
+function vueEnsembleProjets() {
+  const idees = ideesIncubateurUnifiees();
+  const listes = donnees.listes || [];
+  const listeCourses = listes.find((l) => /course|achat|epicerie/i.test(l.nom)) || listes[0] || null;
+
+  const chCourses = h("input", {
+    class: "champ",
+    type: "text",
+    placeholder: "Ex. : café en grains, avoine, cordes guitare… (séparés par des virgules)",
+    "aria-label": "Ajout rapide aux courses ou checklists",
+  });
+  const ajouterCoursesRapide = async (btn) => {
+    const brut = chCourses.value.trim();
+    if (!brut) return chCourses.focus();
+    await occupe(btn, async () => {
+      if (sait("listes-v1")) {
+        await ecrire("/api/listes/articles", { texte: brut, liste: listeCourses?.nom || "Courses" });
+      } else {
+        let cible = listeCourses;
+        if (!cible) {
+          const idL = nouvelId();
+          await remplacer(`/api/listes/${seg(idL)}`, { nom: "Courses", ordre: 0 });
+          cible = { id: idL, nom: "Courses", elements: [] };
+        }
+        const morceaux = articlesDe(brut);
+        const nouveaux = (morceaux.length ? morceaux : [brut]).map((t, i) => ({ id: nouvelId(), texte: t.slice(0, 300), fait: false, ordre: i }));
+        await ecrire(`/api/listes/${seg(cible.id)}/elements`, { elements: nouveaux });
+      }
+      chCourses.value = "";
+      await recharger();
+      dire("Ajouté aux courses sans polluer l'agenda.", { genre: "succes" });
+    }).catch((err) => direErreur(err, null, "Pas ajouté"));
+  };
+  chCourses.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      ajouterCoursesRapide(null);
+    }
+  });
+
+  return h("section", { class: "carte" },
+    h("div", { class: "entete-ecran", style: { marginBottom: "12px" } },
+      h("div", { class: "titres" },
+        h("div", { class: "sur-titre" }, "Vue d'ensemble"),
+        h("h2", { class: "titre-ecran", style: { fontSize: "26px" } }, "Checklists rapides & Incubateur")),
+      h("div", { class: "actions-entete" },
+        bouton("Ouvrir l'Incubateur", { classe: "papier petit", icone: "incubateur", onclick: () => aller("incubateur") }),
+        bouton("Toutes les listes", { classe: "papier petit", icone: "liste", onclick: () => aller("listes") }))),
+    h("p", { class: "aide" }, "Choisis un projet à gauche pour voir ses sous-projets et ses tâches, ou utilise l'ajout éclair ci-dessous pour vider ta tête."),
+    titreSection(listeCourses ? `Ajout éclair · ${listeCourses.nom}` : "Ajout éclair · Courses & Checklists", listeCourses?.elements?.filter((x) => !x.fait).length || null),
+    h("div", { class: "ajout-ligne", style: { marginBottom: "18px" } },
+      icone("chariot"),
+      chCourses,
+      bouton("Ajouter", { classe: "plein", onclick: (ev) => ajouterCoursesRapide(ev.currentTarget) })),
+    listeCourses && (listeCourses.elements || []).some((x) => !x.fait)
+      ? h("div", { class: "rangee", style: { flexWrap: "wrap", gap: "6px", marginBottom: "18px" } },
+          (listeCourses.elements || []).filter((x) => !x.fait).slice(0, 8).map((art) =>
+            h("a", { class: "puce", href: `#/projets/liste/${encodeURIComponent(listeCourses.id)}` }, art.texte)))
+      : null,
+    titreSection("Dernières idées dans l'Incubateur", idees.length),
+    idees.length
+      ? h("div", { class: "incubateur-grille" }, idees.slice(0, 4).map((idObj) =>
+          h("div", { class: "carte-idee-incubateur" },
+            h("div", { class: "idee-texte" }, idObj.titre || idObj.texte),
+            h("div", { class: "rangee" },
+              bouton("Ouvrir dans l'Incubateur", { classe: "papier petit", icone: "incubateur", onclick: () => aller("incubateur") })))))
+      : h("p", { class: "aide" }, "Aucune idée en attente dans l'Incubateur."));
 }

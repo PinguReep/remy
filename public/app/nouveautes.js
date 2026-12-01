@@ -23,6 +23,19 @@ const p = (icone, titre, texte) => Object.freeze({ icone, titre, texte });
 const n = (id, serie, date, titre, capacite, pages, { remplace = null, aRemplacer = false } = {}) => Object.freeze({ id, serie, date, titre, capacite, pages, remplace, aRemplacer });
 
 export const CATALOGUE = [
+  // Série 11 (1/12) : Studio Planification interactif, Focus / Premier domino 5 min, Incubateur & Bascule (6 pages).
+  n("studio-planification", 11, "1 déc.", "Studio Planification & Aperçu Avant/Après", "plan-studio-v1", [
+    p("studio", "Jour, 3 Jours ou Semaine", "L'onglet Studio (ou P au clavier) affiche tes journées à l'échelle réelle, colorées par domaine de vie : Travail, Terrain, Musique, Perso et Investissements de bonheur."),
+    p("epingle", "Déplace, simule et soulage", "Tire un bloc à la souris ou ajuste sa bordure basse : Rémy simule l'effet Avant/Après avant d'épingler. Une échéance casse ? « Soulager ma semaine » propose 3 scénarios A/B/C."),
+  ]),
+  n("focus-et-domino", 11, "1 déc.", "Premier domino 5 min & Mode Focus", "focus-domino-v1", [
+    p("domino", "5 minutes pour lancer l'élan", "Sur la carte « Maintenant » (ou F au clavier), « Premier domino (5 min) » ouvre un minuteur plein écran apaisé qui brise l'inertie sans pression."),
+    p("pleinEcran", "Prévu contre réel & +15 min simulé", "Prolonge une tâche de +5, +15 ou +30 min : l'impact sur le reste de ta journée s'affiche en direct avant de confirmer."),
+  ]),
+  n("incubateur-et-bascule", 11, "1 déc.", "Incubateur, Bascule & Ctrl+Z partout", "incubateur-v1", [
+    p("incubateur", "Cap à 3 projets & Incubateur", "Projets met en avant tes 3 chantiers phares et garde tes pistes en maturation dans l'Incubateur, sans polluer ton agenda."),
+    p("curseurs", "Bascule en douceur & Ctrl+Z", "Réglages › Moteur & Bascule permet de passer de Motion et Google vers Rémy avec retour arrière en un clic. Chaque geste s'annule au clavier par Ctrl+Z."),
+  ]),
   // Série 10 (12/11, second lot) : la série 9 tient déjà sur deux feuilles (11 pages) ; la 10 en a 8.
   n("projets-bloques", 10, "12 nov.", "Un projet qui en attend un autre", "projets-bloques-v1", [
     p("pause", "« Bloqué par… » sur un projet", "Dans Projets, ouvre un projet Motion ou un dossier : « Choisir ce qu'il attend… », une tâche ou un autre projet. Aucune de ses tâches ne t'est proposée avant ; elles disent « Projet … bloqué par … »."),
@@ -418,21 +431,49 @@ export async function revoir(e, m) {
 
 /**
  * Au lancement (main.js), une fois : les nouveautés présentables (à
- * découvrir, des deux dernières séries), jamais par-dessus une autre feuille
- * ni pendant une saisie (réessayé un peu plus tard, au plus quelques fois).
- * Chaque page affichée est notée (commencé, puis suivi).
+ * découvrir, des deux dernières séries), jamais par-dessus une autre feuille,
+ * ni pendant une saisie, ni à retardement si l'utilisateur a déjà interagi ou
+ * changé d'onglet / ouvert une sous-vue.
  */
-export function auLancement({ sait, essais = 6, attente = 20000 } = {}) {
+export function auLancement({ sait, essais = 6, attente = 20000, dejaInteragi = () => false, routeInitiale = null } = {}) {
   const m = modele({ sait });
+  const hashDepart = routeInitiale ?? (typeof location !== "undefined" ? location.hash : "");
+  let interagiIci = false;
+  const marquerInteraction = () => { interagiIci = true; };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("pointerdown", marquerInteraction, { once: true, capture: true, passive: true });
+    window.addEventListener("keydown", marquerInteraction, { once: true, capture: true, passive: true });
+    window.addEventListener("hashchange", marquerInteraction, { once: true, passive: true });
+  }
+  const nettoyerEcouteurs = () => {
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("pointerdown", marquerInteraction, { capture: true });
+      window.removeEventListener("keydown", marquerInteraction, { capture: true });
+      window.removeEventListener("hashchange", marquerInteraction);
+    }
+  };
   const essayer = (reste) => {
-    const entrees = m.aMontrer();
-    if (!entrees.length) return;
-    const actif = document.activeElement;
-    const saisie = actif && (actif.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(actif.tagName) && actif.value));
-    if (document.querySelector("dialog[open]") || saisie || document.visibilityState !== "visible") {
-      if (reste > 0) setTimeout(() => essayer(reste - 1), attente);
+    // Si l'utilisateur a déjà cliqué, tapé au clavier ou changé d'onglet/sous-vue,
+    // ne jamais l'interrompre à retardement : les nouveautés attendront tranquillement.
+    const hashActuel = typeof location !== "undefined" ? location.hash : hashDepart;
+    const horsAccueilCalme = Boolean(hashActuel && !["#", "#/", "#/aujourdhui"].includes(hashActuel));
+    if (interagiIci || dejaInteragi() || hashActuel !== hashDepart || horsAccueilCalme) {
+      nettoyerEcouteurs();
       return;
     }
+    const entrees = m.aMontrer();
+    if (!entrees.length) {
+      nettoyerEcouteurs();
+      return;
+    }
+    const actif = typeof document !== "undefined" ? document.activeElement : null;
+    const saisie = actif && (actif.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(actif.tagName) && actif.value));
+    if (typeof document !== "undefined" && (document.querySelector("dialog[open]") || saisie || document.visibilityState !== "visible")) {
+      if (reste > 0) setTimeout(() => essayer(reste - 1), attente);
+      else nettoyerEcouteurs();
+      return;
+    }
+    nettoyerEcouteurs();
     ouvrirFeuille(entrees, { surPage: (i) => m.noter(entrees, i) }).then((atteinte) => m.noter(entrees, atteinte));
   };
   essayer(essais);

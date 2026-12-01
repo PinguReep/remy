@@ -689,4 +689,11 @@ final class NouveautesTests: XCTestCase {
         XCTAssertEqual(EtatTutoriel.aDecouvrir.symbole, "circle")
         XCTAssertNotEqual(EtatTutoriel.commence.symbole, EtatTutoriel.suivi.symbole, "la forme dit l'état, pas la couleur seule")
     }
+
+    func testSerie12TachesStudioFocusEtIncubateur() {
+        let s12 = Nouveautes.catalogue.filter { $0.serie == 12 }
+        XCTAssertEqual(Set(s12.map(\.id)), ["taches-et-agenda-remy", "studio-plan", "focus-domino", "incubateur-idees"])
+        XCTAssertEqual(Set(s12.compactMap(\.capacite)), ["taches-remy-v1", "plan-studio-v1", "focus-domino-v1", "incubateur-v1"])
+        XCTAssertLessThanOrEqual(s12.reduce(0) { $0 + $1.pages.count }, 6, "toute la série 12 tient dans une seule feuille")
+    }
 }

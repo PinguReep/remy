@@ -1,26 +1,25 @@
-// Aujourd'hui, dans l'ordre de l'iPhone (AujourdhuiView) : ce qui ne va pas
-// avec Motion (bandeau), le conseil du moment, la carte Maintenant (Terminer ·
-// Commencer · Décaler · +15 · Gérer), les rappels du jour, la menacée, le
-// briefing le matin ou le bilan le soir, la journée à l'échelle (de maintenant
-// − 1 h à + 6 h, « Toute la journée » sur un geste), Demain et 7 jours, et
-// « À trancher » en carte compacte.
-// Sur un grand écran, deux colonnes : à gauche faire (Maintenant, rappels,
-// journée), à droite décider (conseil, menacées, rituel, semaine, à trancher).
-// La boîte, le briefing, le bilan, « À trancher » et les rappels du jour sont
-// des modules à part (boite.js, trancher.js, rappels.js), montés une fois :
-// chacun lit ses propres routes et reçoit le tableau à chaque lecture.
-// Lectures : /api/dashboard à l'affichage, au retour au premier plan et
-// toutes les 5 min quand la fenêtre est visible (jamais en boucle serrée : il
-// peut relancer le conseil réfléchi du modèle local).
+// Aujourd'hui — lecture exécutive en 5 secondes :
+// - En-tête calme avec indicateur de charge réelle, alerte de dispersion si > 3
+//   projets phares actifs, bandeau « Soulager ma semaine » si une échéance casse,
+//   et conseil tactique tranché du Directeur de cabinet.
+// - Carte héroïque « Maintenant » : domaine de vie, projet, statut du plan
+//   (tient/juste/casse), morceau (1/2), motif `pourquoi`, vraie barre de temps
+//   restant (avec dépassement explicite si débordé), Terminer (relais « Et
+//   maintenant ? »), Premier domino (5 min), Mode Focus plein écran, +5/+15/+30
+//   avec aperçu d'impact en direct (`POST /api/plan/simuler`), Pas maintenant.
+// - À droite sur grand écran : frise horaire proportionnelle du jour en direct
+//   (créneaux libres, statut tient/juste/casse, morceaux 1/2, pourquoi, RDV
+//   protégés et épingles R0), menacées et vue 7 jours.
 import { api, ecrire, seg, sait, evenements } from "../api.js";
 import { h, ajouterA, vider, icone, bouton, dire, direErreur, squelette, blocErreur, vide, heure, jourLong, duree, occupe, local } from "../ui.js";
-import { couleurProjet } from "../couleurs.js";
-import { gerer, terminer, decaler, commencer, choixTache, choixActivite, resteSur, finEffective, estActivite, marquerFaite, cochees, renoncerCochee, suivreFileCochees, chargerEtiquettes, nomsEtiquettes, preparerQuestion } from "./gerer.js";
+import { couleurProjet, couleurBloc, infoDomaine, metaEtatPlan } from "../couleurs.js";
+import { gerer, terminer, decaler, commencer, prolonger, pasMaintenant, simulerPlan, choixTache, choixActivite, resteSur, finEffective, estActivite, marquerFaite, cochees, renoncerCochee, suivreFileCochees, chargerEtiquettes, nomsEtiquettes, preparerQuestion } from "./gerer.js";
 import { phraseMotion, motionFrais, ALERTES_MOTION, REESSAI_MOTION } from "../analyse/motion.js";
 import { BROUILLONS, titreFilJournee, sansCochees, detailLigne, detailTache, marqueBloquee, marqueDebloque, plusEnRetard, estPerimee, phraseRafraichi, phrasesSources, phraseGestes, phraseCaptures, carteConnaissance } from "../analyse/journee.js";
 import * as fileEnvoi from "../file-envoi.js";
 import { creerConseil } from "./conseil.js";
 import { creerSemaine } from "./semaine.js";
+import { ouvrirFocus, sessionFocusCourante } from "./focus.js";
 
 let racine;
 let donnees = null; // dashboard
@@ -37,6 +36,7 @@ let conseil = null; // la carte « Conseil du moment » (vues/conseil.js)
 let desabonnerCochees = null;
 let desabonnerFile = null;
 let misAJour = null; // quand la journée affichée a été lue
+let choixSimMaintenant = null; // { id, minutes } pour l'aperçu +5/+15/+30 en direct
 
 const zones = {};
 
@@ -45,42 +45,50 @@ export default {
     racine = el;
     ctx = contexte;
     masquees = new Set();
+    choixSimMaintenant = null;
     const maintenant = new Date();
     const titre = h("div", { class: "titres" },
       h("div", { class: "sur-titre" }, jourLong(maintenant.getTime())),
       h("h1", { class: "titre-ecran" }, salutation(maintenant)));
-    const rafraichir = bouton("Rafraîchir", { classe: "papier", icone: "rafraichir", titre: "Relire Motion et l'agenda", onclick: (e) => occupe(e.currentTarget, () => charger({ frais: true })) });
+    const btnStudio = bouton("Studio", { classe: "papier", icone: "studio", kbd: "P", titre: "Ouvrir le Studio Planification (P)", onclick: () => ctx.aller("plan") });
+    const rafraichir = bouton("Rafraîchir", { classe: "papier", icone: "rafraichir", titre: "Relire le planning et l'agenda", onclick: (e) => occupe(e.currentTarget, () => charger({ frais: true })) });
     const noter = bouton("Noter", { classe: "plein", icone: "plus", kbd: "N", onclick: () => ctx.noter() });
-    // L'historique des actions, à un geste comme sur l'iPhone (l'horloge de l'en-tête) : chaque écriture s'y annule.
     const historique = sait("historique-v1") || sait("historique-v2")
       ? bouton("", { classe: "papier icone", icone: "horloge", etiquette: "Historique des actions", titre: "Historique des actions", onclick: () => ctx.aller("projets/historique") })
       : null;
-    actionsEntete = h("div", { class: "actions-entete" }, historique, rafraichir, noter);
-    // Chaque zone a sa place (classe zone-…) : deux colonnes sur grand écran,
-    // une seule dans l'ordre de l'iPhone en dessous de 1024 px (atelier.css).
-    for (const k of ["motion", "conseil", "maintenant", "rappels", "menacees", "rituel", "journee", "retards", "semaine", "trancher", "connaissance"]) zones[k] = h("div", { class: `auj-zone zone-${k}` });
+    actionsEntete = h("div", { class: "actions-entete" }, historique, btnStudio, rafraichir, noter);
+
+    for (const k of ["meta", "motion", "alertes", "conseil", "maintenant", "rappels", "menacees", "rituel", "journee", "retards", "semaine", "trancher", "connaissance"]) {
+      zones[k] = h("div", { class: `auj-zone zone-${k}` });
+    }
+
+    // Sur grand écran : à gauche décider & agir (Conseil tactique, Maintenant, Rappels, Rituels, À trancher, Retards),
+    // à droite la frise horaire proportionnelle du jour en direct, les échéances menacées et les 7 jours.
     vider(el,
       h("header", { class: "entete-ecran" }, titre, actionsEntete),
+      zones.meta,
       zones.motion,
+      zones.alertes,
       h("div", { class: "auj-grille" },
-        h("div", { class: "auj-colonne principale" }, zones.maintenant, zones.rappels, zones.journee, zones.retards),
-        h("div", { class: "auj-colonne laterale" }, zones.conseil, zones.menacees, zones.rituel, zones.semaine, zones.trancher, zones.connaissance)));
+        h("div", { class: "auj-colonne principale" }, zones.conseil, zones.maintenant, zones.rappels, zones.rituel, zones.trancher, zones.retards, zones.connaissance),
+        h("div", { class: "auj-colonne laterale" }, zones.journee, zones.menacees, zones.semaine)));
+
     ajouterA(zones.maintenant, h("section", { class: "carte maintenant" }, squelette([0.3, 0.8, 0.5], true)));
     ajouterA(zones.journee, h("section", { class: "carte" }, squelette([0.5, 0.9, 0.9, 0.7])));
+
     conseil?.arreter();
     conseil = creerConseil(ctx, { journee: journeeVue, ouvrirGerer: (e) => gerer(e, gestesDe(e)), surChange: () => majModules({ seulement: "boite" }) });
     vider(zones.conseil, conseil.carte);
     semaine = creerSemaine(ctx, { journee: journeeVue, gestes: gestesDe });
     vider(zones.semaine, semaine.carte);
+
     evenements.addEventListener("remy:sujets", surSujets);
-    // Les tâches cochées d'ici : la journée suit leur liste (et la file d'envoi, sans réseau).
     desabonnerCochees?.();
     desabonnerCochees = cochees.surChangement(() => {
       if (racine?.isConnected && donnees) redessiner();
       semaine?.dessiner();
     });
     suivreFileCochees({ apres });
-    // Ce qui attend la tour (captures, coches) : la ligne d'état suit la file d'envoi.
     desabonnerFile?.();
     desabonnerFile = fileEnvoi.surChangement(() => {
       if (racine?.isConnected) dessinerEtat();
@@ -89,11 +97,13 @@ export default {
     modulesPrets = monterModules();
     await charger();
     ouvrirRoute(args);
+
     clearInterval(minuteurHorloge);
     minuteurHorloge = setInterval(() => {
       if (document.visibilityState === "visible" && donnees) {
         dessinerMaintenant();
         dessinerJournee();
+        dessinerRepereCharge();
         conseil?.dessiner();
       }
     }, 30e3);
@@ -116,20 +126,15 @@ export default {
   actualiser() {
     charger({ discret: true });
   },
-  // #/aujourdhui/<quoi>[/<arg>] alors qu'Aujourd'hui est déjà affiché.
   suivre(args) {
     ouvrirRoute(args);
   },
 };
 
-// Rémy a traité des sujets (événement SSE « traites ») : la boîte se relit avec le tableau.
 const surSujets = () => charger({ discret: true });
 
-// --- Les modules d'accueil des autres lots (contrat A) ---
-// Chargés une fois au montage, par import() : un module absent (tour pas à
-// jour, fichier manquant) laisse sa zone vide, sans casser la vue.
 const MODULES_ACCUEIL = { boite: "./boite.js", trancher: "./trancher.js", rappels: "./rappels.js" };
-let accueil = {}; // { boite, trancher, rappels } : ce que chaque module a rendu
+let accueil = {};
 let modulesPrets = null;
 let actionsEntete = null;
 
@@ -159,12 +164,6 @@ async function monterModules() {
   if (donnees || erreur) majModules({ erreur });
 }
 
-/**
- * Chaque module reçoit le tableau (il ne lit jamais /api/dashboard lui-même),
- * après chaque lecture, ratée comprise : `erreur` dit pourquoi le tableau n'a
- * pas pu être lu (avec `dashboard` null s'il n'y en a jamais eu), pour qu'il
- * montre l'erreur et « Réessayer » plutôt qu'un squelette sans fin.
- */
 function majModules({ frais = false, seulement = null, erreur = null } = {}) {
   const affiche = conseil?.affiche() || null;
   for (const [nom, m] of Object.entries(accueil)) {
@@ -177,7 +176,6 @@ function majModules({ frais = false, seulement = null, erreur = null } = {}) {
   }
 }
 
-/** #/aujourdhui/<quoi>[/<arg>] (contrat B) : ouvre ce qui est demandé, puis l'adresse redevient #/aujourdhui. */
 async function ouvrirRoute(args = []) {
   const [quoi, arg] = args || [];
   if (!quoi) return;
@@ -192,8 +190,13 @@ async function ouvrirRoute(args = []) {
     else absent();
   } else if (quoi === "echelle") {
     semaine?.ouvrir(arg || "aujourdhui");
+  } else if (quoi === "soulager") {
+    import("./studio.js").then((m) => m.ouvrirSoulager({ apres: () => charger({ discret: true }), contexte: ctx })).catch(absent);
+  } else if (quoi === "focus" || quoi === "domino") {
+    const p = prochain(journeeVue(), Date.now());
+    const cible = p.e || p.t || { id: null, titre: "Concentration", duree: quoi === "domino" ? 5 : 25 };
+    ouvrirFocus({ tache: cible, mode: quoi === "domino" ? "domino5" : "focus", apres });
   } else if (quoi === "connaissance") {
-    // « Faire connaissance » (Ctrl+K) : la carte d'Aujourd'hui, son bouton prêt au clavier.
     const b = zones.connaissance?.querySelector("button");
     if (b) {
       zones.connaissance.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -222,32 +225,23 @@ async function charger({ frais = false, discret = false } = {}) {
     }
     masquees = new Set();
     toutDessiner();
-    // Les modules et les 7 jours suivent aussi une lecture ratée (contrat A) : jamais un squelette qui tourne sans fin.
     majModules({ frais, erreur: d.status === "rejected" ? d.reason : null });
     semaine?.maj({ frais });
     if (frais && d.status === "fulfilled" && !estPerimee(donnees?.journee)) {
-      // « À jour. » seulement si Motion a vraiment été relu ; sinon, pourquoi.
       const m = donnees?.journee?.motion;
-      if (motionFrais(m)) dire("À jour.", { duree: 1500 });
+      const enModeRemy = donnees?.systeme?.taches === "remy";
+      if (enModeRemy || motionFrais(m)) dire("À jour.", { duree: 1500 });
       else dire(phraseMotion(m) || m?.raison || "Motion n'a pas pu être relu : la journée affichée date d'avant.", { genre: ALERTES_MOTION.has(m?.etat) ? "erreur" : "info" });
     } else if (frais && d.status === "rejected") {
       direErreur(d.reason, () => charger({ frais: true }), "Pas rafraîchi");
     }
   })().finally(() => {
     enLecture = null;
-    // Les « Réessayer » du bandeau redeviennent cliquables.
     if (racine?.isConnected) dessinerEtat();
   });
   return enLecture;
 }
 
-// Relire après un geste, seulement si Aujourd'hui est affiché (une coche peut
-// aboutir ailleurs, sur Rémy) : tout de suite (la tour a déjà mis sa liste à
-// jour), puis une seconde fois, discrètement, ~35 s plus tard. Motion
-// recalcule le planning derrière, et une annulation n'est relue par la tour
-// qu'en tâche de fond : sans cette seconde lecture, la tâche « de retour »
-// n'apparaissait qu'à la relecture des 5 min. Chaque geste la reprogramme
-// (TableauModel.apresGeste → relireBientot de l'iPhone).
 const RELIRE_BIENTOT = 35e3;
 let relectureBientot = null;
 const apres = () => {
@@ -263,7 +257,6 @@ const apres = () => {
 
 function toutDessiner() {
   if (!racine?.isConnected) return;
-  // Une page restée d'un autre jour (fenêtre ouverte depuis hier, relecture ratée) : l'afficher tromperait.
   const perimee = Boolean(donnees) && estPerimee(donnees.journee);
   racine.classList.toggle("auj-perimee", perimee);
   if (perimee) {
@@ -276,7 +269,11 @@ function toutDessiner() {
     vider(zones.maintenant, h("section", { class: "carte" }, blocErreur(erreur, () => charger())));
     vider(zones.journee);
     vider(zones.retards);
+    vider(zones.meta);
+    vider(zones.alertes);
   } else {
+    dessinerRepereCharge();
+    dessinerBandeauxExecutifs();
     dessinerMaintenant();
     dessinerJournee();
     dessinerRetards();
@@ -288,16 +285,92 @@ function toutDessiner() {
   dessinerConseil();
 }
 
-// --- Le bandeau d'état : seulement quand quelque chose ne va pas (Bandeau de l'iPhone) ---
-// Ce qui attend la tour (captures, coches), une journée pas rafraîchie (avec sa
-// date), Motion ou l'agenda qui ne répondent pas, la phrase de Motion. Jamais
-// un succès qui n'a pas eu lieu.
+// --- Repères exécutifs en 5 secondes : charge réelle du jour, source active, Focus, projets phares ---
+function dessinerRepereCharge() {
+  const j = journeeVue();
+  if (!j) return vider(zones.meta);
+  const items = j.items || [];
+  const maintenant = Date.now();
+  const minTachesRestantes = items
+    .filter((e) => e.type === "tache" && !e.fait && finEffective(e) > maintenant)
+    .reduce((acc, e) => acc + Math.max(5, Math.round((finEffective(e) - Math.max(e.debut, maintenant)) / 60e3)), 0);
+  const nbRdv = items.filter((e) => e.type === "rdv" && finEffective(e) > maintenant).length;
+  const cassees = items.filter((e) => e.etatPlan === "casse").length;
+  const justes = items.filter((e) => e.etatPlan === "juste").length;
+  const sys = donnees?.systeme || {};
+  const nbPhares = sys.projetsActifsCount;
+  const focus = sys.focusActif || sessionFocusCourante();
+
+  const pilules = [];
+  if (minTachesRestantes > 0 || nbRdv > 0) {
+    const etatCharge = cassees > 0 ? "alerte" : justes > 0 ? "juste" : "tient";
+    pilules.push(h("span", { class: `pilule-exec ${etatCharge}` },
+      icone(cassees > 0 ? "alerte" : justes > 0 ? "sablier" : "coche"),
+      h("strong", null, minTachesRestantes > 0 ? `${duree(minTachesRestantes)} de tâches` : " Tâches bouclées"),
+      nbRdv > 0 ? h("span", null, `· ${nbRdv} RDV fixe${nbRdv > 1 ? "s" : ""}`) : null));
+  }
+  if (typeof nbPhares === "number" && nbPhares > 0) {
+    const disperse = Boolean(sys.alerteDispersion || nbPhares > 3);
+    pilules.push(h("button", {
+      type: "button",
+      class: `pilule-exec${disperse ? " alerte" : ""}`,
+      onclick: () => ctx.aller("projets"),
+      title: disperse ? "Plus de 3 projets actifs dispersent l'attention : arbitrer dans Projets" : "Voir tes projets phares",
+    }, icone(disperse ? "alerte" : "cible"), `${nbPhares} projet${nbPhares > 1 ? "s" : ""} actif${nbPhares > 1 ? "s" : ""}${disperse ? " · Dispersion" : ""}`));
+  }
+  if (sys.taches === "remy") {
+    pilules.push(h("button", { type: "button", class: "pilule-exec tient", onclick: () => ctx.aller("plan") },
+      icone("studio"), "Moteur Rémy actif"));
+  }
+  const titreFocus = focus?.titre || focus?.tacheTitre;
+  if (titreFocus && focus?.active !== false) {
+    pilules.push(h("button", { type: "button", class: "pilule-exec juste", onclick: () => ouvrirFocus({ tache: { id: focus.tacheId, titre: titreFocus, duree: focus.prevuMin || 25 }, mode: focus.mode || "focus", apres }) },
+      icone("domino"), `Focus : ${titreFocus}`));
+  }
+  vider(zones.meta, pilules.length ? h("div", { class: "auj-meta-barre", role: "region", "aria-label": "Charge et cap du jour" }, pilules) : null);
+}
+
+// --- Bandeaux d'arbitrage exécutif : Dispersion (> 3 projets) & Surcharge (« Soulager ma semaine ») ---
+function dessinerBandeauxExecutifs() {
+  const sys = donnees?.systeme || {};
+  const items = journeeVue()?.items || [];
+  const cassees = items.filter((e) => e.etatPlan === "casse");
+  const nonPlacees = donnees?.journee?.nonPlacees || donnees?.nonPlacees || [];
+  const bandeaux = [];
+
+  if (cassees.length > 0 || nonPlacees.length > 0) {
+    const nb = cassees.length + nonPlacees.length;
+    bandeaux.push(h("section", { class: "bandeau-executif danger", "aria-label": "Soulager la semaine" },
+      h("div", { class: "corps-exec" },
+        h("span", { class: "ic-ronde" }, icone("soulager")),
+        h("div", null,
+          h("strong", null, cassees.length ? `${cassees.length} échéance${cassees.length > 1 ? "s" : ""} ferme${cassees.length > 1 ? "s" : ""} ne tient plus dans ta semaine` : `${nb} tâche${nb > 1 ? "s" : ""} ne rentre${nb > 1 ? "nt" : ""} pas dans tes horaires`),
+          h("p", null, "Rémy a préparé 3 scénarios d'arbitrage (A / B / C) sans rien décider à ta place."))),
+      bouton("Soulager ma semaine", { classe: "signal", icone: "soulager", onclick: () => import("./studio.js").then((m) => m.ouvrirSoulager({ apres: () => charger({ discret: true }), contexte: ctx })) })));
+  }
+
+  if (sys.alerteDispersion || (typeof sys.projetsActifsCount === "number" && sys.projetsActifsCount > 3)) {
+    const texteDisp = typeof sys.alerteDispersion === "string"
+      ? sys.alerteDispersion
+      : `Tu mènes ${sys.projetsActifsCount} projets actifs de front (cible : 3 max). Mets les idées secondaires en sommeil dans l'Incubateur.`;
+    bandeaux.push(h("section", { class: "bandeau-executif", "aria-label": "Alerte dispersion" },
+      h("div", { class: "corps-exec" },
+        h("span", { class: "ic-ronde" }, icone("incubateur")),
+        h("div", null,
+          h("strong", null, "Attention dispersée : protège tes 3 priorités phares"),
+          h("p", null, texteDisp))),
+      bouton("Arbitrer dans l'Incubateur", { classe: "papier", icone: "incubateur", onclick: () => ctx.aller("projets/incubateur") })));
+  }
+
+  vider(zones.alertes, bandeaux);
+}
+
+// --- Le bandeau d'état réseau / sources ---
 function ligneEtat(texte, { alerte = true, reessayer = null } = {}) {
   return h("div", { class: `bandeau-motion etat-ligne${alerte ? " alerte" : ""}`, role: alerte ? "alert" : "status" },
     icone(alerte ? "alerte" : "horloge"), h("span", { class: "msg" }, texte),
     reessayer ? boutonReessayer(reessayer) : null);
 }
-/** « Réessayer », « … » et désactivé pendant la lecture. */
 function boutonReessayer(faire) {
   const b = bouton(enLecture ? "…" : "Réessayer", { classe: "papier petit", icone: "rafraichir", onclick: async (ev) => {
     const btn = ev.currentTarget;
@@ -325,9 +398,8 @@ function dessinerEtat() {
   if (enErreur) lignes.push(ligneEtat(phraseRafraichi(erreur, misAJour), { reessayer: () => charger() }));
   const gestes = phraseGestes(file.filter((x) => x.genre === "terminer").length);
   if (gestes) lignes.push(ligneEtat(gestes, { alerte: false, reessayer: enErreur ? null : () => fileEnvoi.vider({ sansAttendre: true }).catch(() => {}) }));
-  if (!enErreur && j && !estPerimee(j)) {
+  if (!enErreur && j && !estPerimee(j) && donnees?.systeme?.taches !== "remy") {
     const src = j.sources || {};
-    // Les deux sources en panne : la carte Maintenant le dit déjà.
     const phrase = src.motion !== "ok" && src.agenda !== "ok" ? null : phraseMotion(j.motion);
     if (phrase) lignes.push(ligneEtat(phrase, { alerte: ALERTES_MOTION.has(j.motion.etat), reessayer: REESSAI_MOTION.has(j.motion.etat) ? relireFrais : null }));
     for (const l of phrasesSources(j)) lignes.push(ligneEtat(l.texte, { reessayer: l.reessayer ? relireFrais : null }));
@@ -336,26 +408,33 @@ function dessinerEtat() {
 }
 
 // --- La journée : état de chaque élément selon l'heure ---
-const etat = (e, m) => (finEffective(e) <= m ? "passe" : e.debut <= m ? "encours" : "avenir");
+const etat = (e, m) => {
+  // Une tâche explicitement commencée ou encore non faite qui déborde un peu son créneau reste mise en avant si rien d'autre n'est en cours.
+  if (e.enCours && !e.fait) return "encours";
+  return finEffective(e) <= m ? "passe" : e.debut <= m ? "encours" : "avenir";
+};
+
 function prochain(j, m) {
   if (!j) return { cas: "inconnu" };
   const src = j.sources || {};
-  if (src.motion !== "ok" && src.agenda !== "ok") {
+  const enModeRemy = donnees?.systeme?.taches === "remy" || donnees?.systeme?.agendaSource === "remy";
+  if (!enModeRemy && src.motion !== "ok" && src.agenda !== "ok") {
     if (src.motion === "erreur" || src.agenda === "erreur") return { cas: "enPanne" };
     return { cas: "aucuneSource" };
   }
   const items = j.items || [];
-  // Une activité faite ne compte plus comme « en cours ».
   const enCours = items.find((e) => etat(e, m) === "encours" && !e.fait);
   if (enCours) return { cas: "enCours", e: enCours };
+  // Une tâche qui vient de dépasser son heure de fin sans être cochée (< 90 min) et sans bloc suivant démarré : dépassement explicite !
+  const debordee = items.find((e) => e.type === "tache" && !e.fait && e.debut <= m && finEffective(e) <= m && m - finEffective(e) <= 90 * 60e3);
   const suivant = items.find((e) => etat(e, m) === "avenir");
+  if (debordee && (!suivant || suivant.debut > m)) return { cas: "enCours", e: debordee, depassementMin: Math.max(1, Math.round((m - finEffective(debordee)) / 60e3)) };
   if (suivant) return { cas: "suivant", e: suivant };
   const aFaire = j.aFaire || [];
   if (aFaire.length) return { cas: "aFaire", t: aFaire[0], total: aFaire.length };
   return { cas: "rien", retards: j.retard?.total || 0 };
 }
 
-/** La journée telle qu'elle s'affiche : sans les tâches cochées d'ici ni les lignes retirées tout de suite. */
 function journeeVue() {
   const j = sansCochees(donnees?.journee || null, cochees.ids());
   if (!j || !masquees.size) return j || null;
@@ -365,10 +444,28 @@ function journeeVue() {
   return { ...j, items: (j.items || []).filter(garder), aFaire: (j.aFaire || []).filter(garder), retard };
 }
 
-const pucesProjet = (p) => (p ? h("span", { class: "puce" }, h("span", { class: "point", style: { background: couleurProjet(p) } }), h("span", null, p)) : null);
+const pucesProjet = (p) => {
+  const nom = typeof p === "object" ? p?.name || p?.nom : p;
+  return nom ? h("span", { class: "puce" }, h("span", { class: "point", style: { background: couleurProjet(nom) } }), h("span", null, nom)) : null;
+};
+
+function badgeMorceauDe(e) {
+  const chunks = e?.chunks;
+  if (!Array.isArray(chunks) || chunks.length <= 1) {
+    if (e?.chunkIndex != null && e?.chunksTotal > 1) return h("span", { class: "badge-morceau" }, `${e.chunkIndex + 1}/${e.chunksTotal}`);
+    return null;
+  }
+  const idx = chunks.findIndex((c) => {
+    const deb = new Date(c.scheduledStart || c.debut).getTime();
+    return Math.abs(deb - e.debut) < 60e3;
+  });
+  return h("span", { class: "badge-morceau", title: `Découpée en ${chunks.length} morceaux` }, `${(idx >= 0 ? idx : 0) + 1}/${chunks.length}`);
+}
 
 function redessiner() {
   if (!racine?.isConnected) return;
+  dessinerRepereCharge();
+  dessinerBandeauxExecutifs();
   dessinerMaintenant();
   dessinerJournee();
   dessinerRetards();
@@ -382,51 +479,133 @@ function remettreLigne(id) {
   masquees.delete(id);
   redessiner();
 }
-/**
- * Ce que « Gérer » et Terminer reçoivent : relire, retirer ou remettre la
- * ligne, la journée du jour (l'effet d'une prolongation), la journée pour
- * « Et maintenant ? » après Terminer, l'agenda branché ou pas.
- */
 const gestesDe = (e) => ({
   apres, contexte: ctx, retirer: () => retirerLigne(e.id), remettre: () => remettreLigne(e.id),
   jour: journeeVue(), journee: journeeVue, systeme: donnees?.systeme || null, maj: redessiner,
   ouvrir: (x) => gerer(x, gestesDe(x)),
 });
-/** Terminer sans proposer la suite (une tâche qui n'est pas celle du moment). */
 const sansSuite = (e) => ({ ...gestesDe(e), journee: null });
 const sansCreneau = (t, retard) => ({ ...t, type: "sans-creneau", debut: null, retard });
-
 const demanderARemy = (texte) => preparerQuestion(texte, ctx);
+
+/** Construit le tiroir d'aperçu en direct pour +5 / +15 / +30 min dans la carte Maintenant. */
+function zoneProlongationDirecte(e, j) {
+  if (!e.duree && e.debut == null) return null;
+  const dureeActuelle = e.duree ?? Math.max(15, Math.round((finEffective(e) - e.debut) / 60e3));
+  const eAvecDuree = { ...e, duree: dureeActuelle };
+  const zoneApercu = h("div", { class: "zone-sim-maintenant" });
+  const options = [5, 15, 30];
+
+  const afficherApercu = async (min, { defiler = true } = {}) => {
+    if (choixSimMaintenant?.id === e.id && choixSimMaintenant?.minutes === min && defiler) {
+      choixSimMaintenant = null;
+      dessinerMaintenant();
+      return;
+    }
+    choixSimMaintenant = { id: e.id, minutes: min };
+    boutons.forEach((b, i) => b.setAttribute("aria-pressed", String(options[i] === min)));
+    vider(zoneApercu, h("div", { class: "apercu-simulation" }, squelette([0.7, 0.45])));
+    if (defiler) {
+      requestAnimationFrame(() => zoneApercu.scrollIntoView?.({ behavior: "smooth", block: "nearest" }));
+    }
+    const sim = await simulerPlan({ action: "prolonger", tacheId: e.id, minutes: min }, j, eAvecDuree);
+    if (!zoneApercu.isConnected || choixSimMaintenant?.minutes !== min) return;
+    const casseFerme = sim?.tientEcheancesFermes === false || (sim?.risquesNouveaux || []).length > 0;
+    const dep = sim?.deplaces || [];
+    vider(zoneApercu, h("div", { class: `apercu-simulation${casseFerme ? " risque-ferme" : ""}`, role: "region", "aria-label": `Aperçu +${min} min` },
+      h("div", { class: "apercu-sim-tete" },
+        h("strong", null, icone(casseFerme ? "alerte" : "eclair"), `Aperçu +${min} min → fin à ${heure(finEffective(eAvecDuree) + min * 60e3)}`),
+        h("span", { class: `badge-plan ${casseFerme ? "casse" : "tient"}` }, casseFerme ? "Risque échéance" : "Échéances tenues ✓")),
+      sim?.resume ? h("p", { class: "aide-carte" }, sim.resume) : null,
+      dep.length ? h("ul", { class: "apercu-sim-deplaces" }, dep.slice(0, 4).map((d) => h("li", null,
+        h("span", null, d.titre || d.nom || "Tâche suivante"),
+        d.avantDebut ? h("span", { class: "avant" }, heure(new Date(d.avantDebut).getTime())) : null,
+        d.apresDebut ? h("span", { class: "apres" }, `→ ${heure(new Date(d.apresDebut).getTime())}`) : null))) : null,
+      h("div", { class: "rangee serree" },
+        bouton(`Confirmer +${min} min`, { classe: casseFerme ? "signal petit" : "plein petit", icone: "coche", onclick: (ev) => occupe(ev.currentTarget, async () => {
+          choixSimMaintenant = null;
+          await prolonger(eAvecDuree, min, { apres });
+        }) }),
+        bouton("Annuler l'aperçu", { classe: "texte petit", onclick: () => { choixSimMaintenant = null; vider(zoneApercu); boutons.forEach((b) => b.setAttribute("aria-pressed", "false")); } }))));
+    if (defiler) {
+      requestAnimationFrame(() => zoneApercu.scrollIntoView?.({ behavior: "smooth", block: "nearest" }));
+    }
+  };
+
+  const boutons = options.map((min) => h("button", {
+    type: "button",
+    "aria-pressed": String(choixSimMaintenant?.id === e.id && choixSimMaintenant?.minutes === min),
+    title: `Simuler +${min} minutes avant de valider`,
+    onclick: () => afficherApercu(min, { defiler: true }),
+  }, `+${min}m`));
+
+  if (choixSimMaintenant?.id === e.id) {
+    setTimeout(() => afficherApercu(choixSimMaintenant.minutes, { defiler: false }), 0);
+  }
+
+  return [
+    h("div", { class: "maintenant-actions-secondaires" },
+      h("div", { class: "groupe-prolonger", role: "group", "aria-label": "Prolonger avec aperçu d'impact" },
+        h("span", { class: "etiquette-prolonger" }, "Prolonger"),
+        boutons),
+      bouton("Premier domino · 5 min", { classe: "papier petit", icone: "domino", onclick: () => ouvrirFocus({ tache: eAvecDuree, mode: "domino5", apres, surTerminer: () => terminer(e, gestesDe(e)) }) }),
+      bouton("Mode Focus", { classe: "papier petit", icone: "pleinEcran", onclick: () => ouvrirFocus({ tache: eAvecDuree, mode: "focus", apres, surTerminer: () => terminer(e, gestesDe(e)) }) }),
+      bouton("Pas maintenant", { classe: "texte petit", icone: "fleche", onclick: (ev) => occupe(ev.currentTarget, () => pasMaintenant(e, { apres })) })),
+    zoneApercu,
+  ];
+}
 
 function dessinerMaintenant() {
   const m = Date.now();
   const j = journeeVue();
   const p = prochain(j, m);
-  const carte = h("section", { class: "carte maintenant", "aria-label": "Maintenant" });
+  const depasseMin = p.depassementMin || (p.cas === "enCours" && p.e?.fin && m > finEffective(p.e) ? Math.max(1, Math.round((m - finEffective(p.e)) / 60e3)) : 0);
+  const carte = h("section", { class: `carte maintenant${depasseMin > 0 ? " depassement" : ""}`, "aria-label": "Maintenant" });
+
   if (p.cas === "enCours" && p.e.type === "tache") {
     const e = p.e;
+    const totalMin = e.duree ?? Math.max(1, Math.round((finEffective(e) - e.debut) / 60e3));
     const r = resteSur(e, m);
-    const prog = Math.min(1, Math.max(0, (m - e.debut) / Math.max(60e3, finEffective(e) - e.debut)));
+    const prog = depasseMin > 0 ? 1 : Math.min(1, Math.max(0, (m - e.debut) / Math.max(60e3, finEffective(e) - e.debut)));
+    const dom = infoDomaine(e.horaire || e.categorieVie || e.projet);
+    const metaPlan = metaEtatPlan(e.etatPlan, e.margeMin);
     const decalerBtn = bouton("Décaler", { classe: "papier", icone: "horloge", onclick: () => menuDecaler(e, decalerBtn) });
-    ajouterA(carte, 
-      h("div", { class: "tete" }, pucesProjet(e.projet), h("span", { class: "marque-en-cours" }, "EN COURS")),
+
+    ajouterA(carte,
+      h("div", { class: "maintenant-badges" },
+        dom ? h("span", { class: "puce-domaine", style: { "--domaine-couleur": dom.couleur, "--domaine-fond": dom.fond } }, icone(dom.icone), dom.court) : null,
+        pucesProjet(e.projet),
+        badgeMorceauDe(e),
+        metaPlan ? h("span", { class: `badge-plan ${metaPlan.etat}` }, icone(metaPlan.icone), metaPlan.court) : null,
+        h("span", { class: "droite" },
+          depasseMin > 0
+            ? h("span", { class: "badge-depassement" }, icone("alerte"), `Dépassement +${depasseMin} min`)
+            : h("span", { class: "marque-en-cours" }, "MAINTENANT"))),
       h("h2", null, e.titre),
+      e.pourquoi?.texte ? h("div", { class: "maintenant-pourquoi" }, icone("boussole"), h("span", null, h("strong", null, "Pourquoi maintenant : "), e.pourquoi.texte)) : null,
       e.bloquee ? h("p", { class: "marque-bloquee" }, icone("pause"), marqueBloquee(e.raison, e.bloqueePar, e.projetBloque)) : null,
       marqueDebloque(e.debloque) ? h("p", { class: "marque-debloque" }, icone("fleche"), marqueDebloque(e.debloque)) : null,
-      h("div", { class: "reste", "aria-label": `${r.texteReste} ${r.unite} sur ${duree(r.total)}` },
-        h("span", { class: "gros" }, r.texteReste), h("span", { class: "unite" }, r.unite), h("span", { class: "sur" }, `· sur ${duree(r.total)}`)),
-      h("div", { class: "barre-temps", role: "img", "aria-label": `Temps écoulé : ${Math.round(prog * 100)} % du créneau` },
-        h("div", { class: "piste" }, h("div", { class: "rempli", style: { width: `${prog * 100}%`, background: couleurProjet(e.projet) } })),
+      depasseMin > 0
+        ? h("div", { class: "reste depasse", "aria-label": `Créneau dépassé de ${depasseMin} minutes sur ${duree(totalMin)}` },
+          h("span", { class: "gros" }, `+${depasseMin}`),
+          h("span", { class: "unite" }, "min au-delà du créneau"),
+          h("span", { class: "sur" }, `· prévu ${duree(totalMin)}`))
+        : h("div", { class: "reste", "aria-label": `${r.texteReste} ${r.unite} sur ${duree(r.total)}` },
+          h("span", { class: "gros" }, r.texteReste), h("span", { class: "unite" }, r.unite), h("span", { class: "sur" }, `· sur ${duree(r.total)}`)),
+      h("div", { class: `barre-temps${depasseMin > 0 ? " depasse" : ""}`, role: "img", "aria-label": depasseMin > 0 ? `Créneau dépassé de ${depasseMin} min` : `Temps écoulé : ${Math.round(prog * 100)} % du créneau` },
+        h("div", { class: "piste" }, h("div", { class: "rempli", style: { width: `${prog * 100}%`, background: couleurBloc(e) } })),
         h("div", { class: "curseur", style: { left: `${prog * 100}%` } })),
       h("div", { class: "heures-barre" }, h("span", null, heure(e.debut)), h("span", null, heure(finEffective(e)))),
       h("div", { class: "rangee gestes-maintenant" },
         bouton("Terminer", { classe: "plein extensible", icone: "coche", onclick: () => terminer(e, gestesDe(e)) }),
         decalerBtn,
-        e.duree ? bouton("+15", { classe: "papier", titre: "Prolonger de 15 minutes", etiquette: "Prolonger de 15 minutes", onclick: () => gerer(e, { ...gestesDe(e), prolonger: 15 }) }) : null,
-        bouton("Gérer", { classe: "papier", icone: "curseurs", onclick: () => gerer(e, gestesDe(e)) })));
+        bouton("Gérer", { classe: "papier", icone: "curseurs", onclick: () => gerer(e, gestesDe(e)) })),
+      zoneProlongationDirecte(e, j));
   } else if (p.cas === "enCours") {
     const e = p.e;
-    ajouterA(carte, h("div", { class: "tete" }, h("span", { class: "etat-mono" }, "EN CE MOMENT")), h("h2", null, e.titre),
+    ajouterA(carte,
+      h("div", { class: "tete" }, h("span", { class: "puce" }, icone("cadenas"), "RDV fixe"), h("span", { class: "etat-mono" }, "EN CE MOMENT")),
+      h("h2", null, e.titre),
       h("p", { class: "detail-maintenant" }, [`Jusqu'à ${heure(finEffective(e))}`, e.lieu].filter(Boolean).join(" · ")),
       h("div", { class: "rangee gestes-maintenant" },
         estActivite(e) ? bouton("Terminer", { classe: "plein", icone: "coche", onclick: () => terminer(e, gestesDe(e)) }) : null,
@@ -435,35 +614,57 @@ function dessinerMaintenant() {
         bouton("En parler à Rémy", { classe: "papier", icone: "remy", onclick: () => demanderARemy(e.type === "rdv" ? BROUILLONS.rendezVous(e) : BROUILLONS.tache(e.titre)) })));
   } else if (p.cas === "suivant") {
     const e = p.e;
+    const dom = infoDomaine(e.horaire || e.categorieVie || e.projet);
+    const metaPlan = metaEtatPlan(e.etatPlan, e.margeMin);
     const decalerBtn = e.type === "tache" || estActivite(e) ? bouton("Décaler", { classe: "papier", icone: "horloge", onclick: () => menuDecaler(e, decalerBtn) }) : null;
-    // Une tâche à venir : « Commencer » d'abord, comme sur l'iPhone (1 geste au lieu de 2).
-    const peutCommencer = e.type === "tache" && sait("taches-etat-v2");
-    ajouterA(carte, h("div", { class: "tete" }, pucesProjet(e.projet), h("span", { class: "etat-mono" }, "À VENIR")), h("h2", null, e.titre),
-      h("p", { class: "detail-maintenant" }, [heure(e.debut), relatifCourt(e.debut - m), e.lieu].filter(Boolean).join(" · ")),
+    const peutCommencer = e.type === "tache" && (sait("taches-etat-v2") || sait("taches-remy-v1"));
+    ajouterA(carte,
+      h("div", { class: "maintenant-badges" },
+        dom ? h("span", { class: "puce-domaine", style: { "--domaine-couleur": dom.couleur, "--domaine-fond": dom.fond } }, icone(dom.icone), dom.court) : null,
+        pucesProjet(e.projet),
+        badgeMorceauDe(e),
+        metaPlan ? h("span", { class: `badge-plan ${metaPlan.etat}` }, icone(metaPlan.icone), metaPlan.court) : null,
+        h("span", { class: "droite etat-mono" }, "PROCHAIN CRÉNEAU")),
+      h("h2", null, e.titre),
+      h("p", { class: "detail-maintenant mono" }, [heure(e.debut), relatifCourt(e.debut - m), e.duree ? duree(e.duree) : null, e.lieu].filter(Boolean).join(" · ")),
+      e.pourquoi?.texte ? h("div", { class: "maintenant-pourquoi" }, icone("boussole"), h("span", null, e.pourquoi.texte)) : null,
       h("div", { class: "rangee gestes-maintenant" },
         peutCommencer ? bouton("Commencer", { classe: "plein", icone: "lecture", onclick: (ev) => occupe(ev.currentTarget, () => commencer(e, { apres })) }) : null,
         e.type === "tache" ? bouton("Terminer", { classe: peutCommencer ? "papier" : "plein", icone: "coche", onclick: () => terminer(e, gestesDe(e)) }) : null,
+        e.type === "tache" ? bouton("Domino 5 min", { classe: "papier", icone: "domino", onclick: () => ouvrirFocus({ tache: e, mode: "domino5", apres, surTerminer: () => terminer(e, gestesDe(e)) }) }) : null,
         decalerBtn,
-        bouton("Gérer", { classe: "papier", icone: "curseurs", onclick: () => gerer(e, gestesDe(e)) }),
-        bouton("En parler", { classe: "papier", icone: "remy", onclick: () => demanderARemy(e.type === "rdv" ? BROUILLONS.rendezVous(e) : BROUILLONS.tache(e.titre)) })));
+        bouton("Gérer", { classe: "papier", icone: "curseurs", onclick: () => gerer(e, gestesDe(e)) })));
   } else if (p.cas === "aFaire") {
     const t = sansCreneau(p.t, false);
     const decalerBtn = bouton("Décaler", { classe: "papier", icone: "horloge", onclick: () => menuDecaler(t, decalerBtn) });
-    ajouterA(carte, h("div", { class: "tete" }, pucesProjet(t.projet), h("span", { class: "etat-mono" }, "À FAIRE AUJOURD'HUI")), h("h2", null, t.titre),
+    ajouterA(carte,
+      h("div", { class: "tete" }, pucesProjet(t.projet), h("span", { class: "etat-mono" }, "À FAIRE AUJOURD'HUI")),
+      h("h2", null, t.titre),
+      t.pourquoi?.texte ? h("div", { class: "maintenant-pourquoi" }, icone("boussole"), h("span", null, t.pourquoi.texte)) : null,
       p.total > 1 ? h("p", { class: "detail-maintenant" }, `et ${p.total - 1} autre${p.total > 2 ? "s" : ""} tâche${p.total > 2 ? "s" : ""} aujourd'hui`) : null,
       h("div", { class: "rangee gestes-maintenant" },
         bouton("Terminer", { classe: "plein", icone: "coche", onclick: () => terminer(t, gestesDe(t)) }),
+        bouton("Premier domino · 5 min", { classe: "papier", icone: "domino", onclick: () => ouvrirFocus({ tache: t, mode: "domino5", apres, surTerminer: () => terminer(t, gestesDe(t)) }) }),
         sait("taches-etat-v2") ? bouton("Commencer", { classe: "papier", icone: "lecture", onclick: (ev) => occupe(ev.currentTarget, () => commencer(t, { apres })) }) : null,
         decalerBtn,
         bouton("Gérer", { classe: "papier", icone: "curseurs", onclick: () => gerer(t, gestesDe(t)) })));
   } else if (p.cas === "rien") {
-    ajouterA(carte, h("h2", { class: "titre-section" }, "Temps libre"), h("h2", null, "Plus rien de prévu"),
+    ajouterA(carte,
+      h("h2", { class: "titre-section" }, "Attention libre"),
+      h("h2", null, "Plus rien de prévu aujourd'hui"),
+      h("p", { class: "detail-maintenant" }, "Profite de ce temps libre (musique, proches, repos) — ou prépare calmement demain dans le Studio."),
       p.retards ? h("p", { class: "risque", style: { marginTop: "8px" } }, icone("alerte"), p.retards > 1 ? `${p.retards} tâches en retard` : "Une tâche en retard") : null,
-      p.retards ? h("div", { class: "rangee gestes-maintenant" }, bouton("Par quoi je commence ?", { classe: "papier", icone: "remy", onclick: () => demanderARemy(BROUILLONS.retards) })) : null);
+      h("div", { class: "rangee gestes-maintenant" },
+        bouton("Ouvrir le Studio", { classe: "papier", icone: "studio", onclick: () => ctx.aller("plan") }),
+        p.retards ? bouton("Par quoi je commence ?", { classe: "papier", icone: "remy", onclick: () => demanderARemy(BROUILLONS.retards) }) : null));
   } else if (p.cas === "aucuneSource") {
-    ajouterA(carte, h("h2", { class: "titre-section" }, "Ta journée"), h("h2", null, "Rémy ne voit pas encore ta journée"),
-      h("p", { class: "detail-maintenant" }, "Branche Motion ou ton agenda Google : tes rendez-vous et tes tâches s'afficheront ici."),
-      h("div", { class: "rangee gestes-maintenant" }, bouton("Brancher l'agenda", { classe: "papier", onclick: () => ctx.aller("reglages/agenda") })));
+    ajouterA(carte,
+      h("h2", { class: "titre-section" }, "Ta journée"),
+      h("h2", null, "Configure tes tâches et ton agenda dans Rémy"),
+      h("p", { class: "detail-maintenant" }, "Active le planificateur natif de Rémy ou reprends tes tâches Motion / Google Calendar en lecture seule."),
+      h("div", { class: "rangee gestes-maintenant" },
+        bouton("Configurer mes tâches & agenda", { classe: "plein", icone: "reglages", onclick: () => ctx.aller("reglages/taches-agenda") }),
+        bouton("Noter une tâche", { classe: "papier", icone: "plus", onclick: () => ctx.noter() })));
   } else if (p.cas === "enPanne") {
     ajouterA(carte, h("h2", { class: "titre-section" }, "Ta journée"), h("h2", null, "Impossible de lire ta journée pour l'instant"),
       h("p", { class: "detail-maintenant" }, raisonPanne(j)),
@@ -483,7 +684,6 @@ const relatifCourt = (ms) => {
   return min < 60 ? `dans ${min} min` : `dans ${duree(min)}`;
 };
 
-/** Le petit menu « Décaler » de la carte Maintenant (les choix de l'iPhone). */
 function menuDecaler(e, ancre) {
   const choix = e.type === "rdv" ? choixActivite(e) : choixTache(e.echeance ?? null);
   const existant = document.querySelector(".menu-decaler");
@@ -498,7 +698,7 @@ function menuDecaler(e, ancre) {
   menu.querySelector("button")?.focus();
 }
 
-// --- La journée à l'échelle ---
+// --- Frise horaire proportionnelle du jour en direct (colonne droite sur grand écran) ---
 function dessinerJournee() {
   const j = journeeVue();
   if (!j) return vider(zones.journee);
@@ -507,31 +707,55 @@ function dessinerJournee() {
   const carte = h("section", { class: "carte journee-echelle", "aria-label": "La journée", oncontextmenu: (ev) => {
     if (ev.target.closest?.("input, textarea")) return;
     ev.preventDefault();
-    semaine?.ouvrir("aujourdhui");
+    ctx.aller("plan");
   } });
-  ajouterA(carte, h("h2", { class: "titre-section" }, "La journée", items.length ? h("span", { class: "compte" }, String(items.length)) : null,
-    h("span", { class: "fin" }, j.motion?.luA ? h("span", { class: "lu" }, `Motion lu à ${heure(j.motion.luA)}`) : null,
-      bouton("À l'échelle", { classe: "texte petit", icone: "frise", etiquette: "À l'échelle : aujourd'hui, demain et les 7 jours (clic droit sur la journée)", titre: "À l'échelle (clic droit sur la journée)", onclick: () => semaine?.ouvrir("aujourdhui") }))));
+  const enModeRemy = donnees?.systeme?.taches === "remy";
+  ajouterA(carte, h("h2", { class: "titre-section" }, "Frise du jour", items.length ? h("span", { class: "compte" }, String(items.length)) : null,
+    h("span", { class: "fin" },
+      !enModeRemy && j.motion?.luA ? h("span", { class: "lu" }, `lu ${heure(j.motion.luA)}`) : null,
+      bouton("Studio", { classe: "papier petit", icone: "studio", etiquette: "Ouvrir dans le Studio Planification", onclick: () => ctx.aller("plan") }),
+      bouton("7 j", { classe: "texte petit", icone: "frise", etiquette: "À l'échelle : aujourd'hui, demain et les 7 jours", onclick: () => semaine?.ouvrir("aujourdhui") }))));
+
   if (j.toute?.length) ajouterA(carte, h("p", { class: "toute-journee" }, "Toute la journée : " + j.toute.map((t) => t.titre).join(" · ")));
   if (!items.length) {
-    ajouterA(carte, vide(null, "Rien à heure fixe aujourd'hui."));
+    ajouterA(carte, vide("Journée dégagée", "Aucun créneau planifié à heure fixe aujourd'hui.", bouton("Planifier dans le Studio", { classe: "papier petit", icone: "studio", onclick: () => ctx.aller("plan") })));
     return vider(zones.journee, carte, lienOrganiser());
   }
+
   const debutJ = new Date(); debutJ.setHours(0, 0, 0, 0);
+  const finJMs = debutJ.getTime() + 24 * 3600e3;
+  // Si une tâche est découpée en plusieurs `chunks` autour d'un RDV, déplier chaque morceau du jour à ses vraies heures !
+  const itemsEclates = items.flatMap((e) => {
+    if (e.type === "rdv" || !Array.isArray(e.chunks) || e.chunks.length <= 1) return [e];
+    const morceauxValides = e.chunks
+      .map((c, idx) => {
+        const deb = typeof c?.debut === "number" ? c.debut : Date.parse(c?.scheduledStart || "");
+        const fi = typeof c?.fin === "number" ? c.fin : Date.parse(c?.scheduledEnd || "");
+        return Number.isFinite(deb) && Number.isFinite(fi) && fi > deb ? { debut: deb, fin: fi, index: idx } : null;
+      })
+      .filter(Boolean);
+    const duJour = morceauxValides.filter((c) => c.debut < finJMs && c.fin > debutJ.getTime());
+    if (!duJour.length) return [e];
+    return duJour.map((c) => ({
+      ...e,
+      debut: c.debut,
+      fin: c.fin,
+      chunkIndex: c.index,
+      chunksTotal: morceauxValides.length,
+    }));
+  });
   const minDe = (ms) => (ms - debutJ.getTime()) / 60e3;
-  // Toute la journée : de la première à la dernière chose (8 h – 20 h au moins).
-  const h0Jour = Math.max(0, Math.min(8 * 60, Math.floor(Math.min(...items.map((e) => minDe(e.debut))) / 60) * 60));
-  const h1Jour = Math.min(24 * 60, Math.max(20 * 60, Math.ceil(Math.max(...items.map((e) => minDe(finEffective(e)))) / 60) * 60));
-  // Par défaut, ce qui compte maintenant : d'une heure avant à six heures après.
+  const h0Jour = Math.max(0, Math.min(8 * 60, Math.floor(Math.min(...itemsEclates.map((e) => minDe(e.debut))) / 60) * 60));
+  const h1Jour = Math.min(24 * 60, Math.max(20 * 60, Math.ceil(Math.max(...itemsEclates.map((e) => minDe(finEffective(e)))) / 60) * 60));
   const mn0 = minDe(m);
   const h0Fen = Math.max(0, Math.floor((mn0 - 60) / 60) * 60);
-  const h1Fen = Math.min(24 * 60, Math.ceil((mn0 + 6 * 60) / 60) * 60);
+  const h1Fen = Math.min(24 * 60, Math.ceil((mn0 + 7 * 60) / 60) * 60);
   const borne = !journeeEntiere && (h0Fen > h0Jour || h1Fen < h1Jour);
   const h0 = borne ? Math.max(h0Fen, Math.min(h0Jour, h1Fen - 60)) : h0Jour;
   const h1 = borne ? Math.min(h1Fen, h1Jour) : h1Jour;
-  const avant = items.filter((e) => minDe(finEffective(e)) <= h0).length;
-  const apresFen = items.filter((e) => minDe(e.debut) >= h1).length;
-  const visibles = items.filter((e) => minDe(finEffective(e)) > h0 && minDe(e.debut) < h1);
+  const avant = itemsEclates.filter((e) => minDe(finEffective(e)) <= h0).length;
+  const apresFen = itemsEclates.filter((e) => minDe(e.debut) >= h1).length;
+  const visibles = itemsEclates.filter((e) => minDe(finEffective(e)) > h0 && minDe(e.debut) < h1);
   const basculeJournee = (borne || journeeEntiere) && (avant || apresFen || journeeEntiere)
     ? bouton(journeeEntiere ? "Autour de maintenant" : `Toute la journée${avant + apresFen ? ` (${[avant ? `${avant} plus tôt` : null, apresFen ? `${apresFen} plus tard` : null].filter(Boolean).join(", ")})` : ""}`,
       { classe: "texte petit", icone: journeeEntiere ? "compresser" : "bas", onclick: () => { journeeEntiere = !journeeEntiere; dessinerJournee(); } })
@@ -540,14 +764,37 @@ function dessinerJournee() {
     ajouterA(carte, vide(null, mn0 >= h1Jour ? "Plus rien à heure fixe aujourd'hui." : "Rien à heure fixe dans les prochaines heures."), basculeJournee ? h("div", { class: "rangee" }, basculeJournee) : null);
     return vider(zones.journee, carte, lienOrganiser());
   }
-  const PX = 1.5; // pixels par minute (30 min = 45 px : une cible au doigt, 44 px au moins)
+
+  const PX = 1.6;
   const echelle = h("div", { class: "echelle", style: { height: `${(h1 - h0) * PX}px` } });
   for (let t = h0; t <= h1; t += 60) {
     const y = (t - h0) * PX;
-    ajouterA(echelle, h("div", { class: "trait-heure", style: { top: `${y}px` } }), h("span", { class: "heure-repere" , style: { top: `${y}px` } }, `${String(t / 60).padStart(2, "0")}:00`));
+    ajouterA(echelle, h("div", { class: "trait-heure", style: { top: `${y}px` } }), h("span", { class: "heure-repere", style: { top: `${y}px` } }, `${String(t / 60).padStart(2, "0")}:00`));
   }
-  // Les chevauchements : chaque élément prend une colonne libre de son groupe.
+
   const tries = [...visibles].sort((a, b) => a.debut - b.debut);
+
+  // Créneaux libres significatifs (>= 30 min) visibles entre les blocs à venir !
+  let curseurLibre = Math.max(h0, Math.ceil(mn0 / 15) * 15);
+  for (const e of tries) {
+    const debMin = Math.max(h0, minDe(e.debut));
+    const finMin = Math.min(h1, minDe(finEffective(e)));
+    if (debMin - curseurLibre >= 30 && curseurLibre < h1) {
+      const dureeLibre = Math.round(debMin - curseurLibre);
+      const topL = (curseurLibre - h0) * PX + 2;
+      const hautL = Math.max(26, (debMin - curseurLibre) * PX - 4);
+      const hDebTxt = `${String(Math.floor(curseurLibre / 60)).padStart(2, "0")}:${String(Math.round(curseurLibre % 60)).padStart(2, "0")}`;
+      ajouterA(echelle, h("button", {
+        type: "button",
+        class: "creneau-libre",
+        style: { top: `${topL}px`, height: `${hautL}px` },
+        title: `Créneau libre (${duree(dureeLibre)}) — cliquer pour noter ou planifier`,
+        onclick: () => ctx.noter(`à ${hDebTxt} `),
+      }, h("span", null, `${duree(dureeLibre)} libre`), h("span", null, "+")));
+    }
+    curseurLibre = Math.max(curseurLibre, finMin);
+  }
+
   const places = new Map();
   let groupe = [];
   let finGroupe = -Infinity;
@@ -571,13 +818,13 @@ function dessinerJournee() {
     finGroupe = Math.max(finGroupe, finEffective(e));
   }
   clore();
+
   for (const e of tries) {
-    // Coupé aux bords de la fenêtre (un bloc commencé avant h0 part du haut).
     const debutVu = Math.max(minDe(e.debut), h0);
     const finVue = Math.min(minDe(finEffective(e)), h1);
-    const top = (debutVu - h0) * PX;
-    // 46 px au moins : le bouton du bloc, dans sa bordure, garde ses 44 px.
-    const haut = Math.max(46, (finVue - debutVu) * PX - 2);
+    const top = Math.round((debutVu - h0) * PX);
+    const bas = Math.max(top + 10, Math.round((finVue - h0) * PX));
+    const haut = Math.max(8, bas - top - 2);
     const { col, n } = places.get(e);
     ajouterA(echelle, blocFrise(e, { m, top, haut, col, n }));
   }
@@ -587,39 +834,67 @@ function dessinerJournee() {
   vider(zones.journee, carte, lienOrganiser());
 }
 
-/**
- * Un bloc de la frise : il s'ouvre dans « Gérer » ; une tâche ou une activité
- * à soi a sa case (44 px, Espace au clavier) sans gêner ce clic ; un
- * rendez-vous avec d'autres n'en a pas. Une activité faite est grisée.
- */
 function blocFrise(e, { m, top, haut, col, n }) {
   const st = etat(e, m);
   const rdv = e.type === "rdv";
+  const epingle = Boolean(e.epingle);
+  const metaPlan = metaEtatPlan(e.etatPlan, e.margeMin);
+  const morceau = badgeMorceauDe(e);
   const detail = [`${heure(e.debut)} – ${heure(finEffective(e))}`, detailLigne(e, m, nomsEtiquettes(e.etiquettes))].filter(Boolean).join(" · ");
-  const marques = [e.retard && st !== "passe" ? "En retard" : null, e.bloquee ? marqueBloquee(e.raison, e.bloqueePar, e.projetBloque) : null, marqueDebloque(e.debloque)].filter(Boolean);
+  const marques = [
+    e.retard && st !== "passe" ? "En retard" : null,
+    e.bloquee ? marqueBloquee(e.raison, e.bloqueePar, e.projetBloque) : null,
+    marqueDebloque(e.debloque),
+  ].filter(Boolean);
   let caseB = null;
   if (!rdv) {
     caseB = h("button", { type: "button", class: "case", role: "checkbox", "aria-checked": "false", "aria-label": `Terminer « ${e.titre} »`, title: "Terminer", onclick: (ev) => { ev.stopPropagation(); terminer(e, st === "encours" ? gestesDe(e) : sansSuite(e)); } });
   } else if (estActivite(e) && sait("taches-etat-v2")) {
     caseB = h("button", { type: "button", class: "case", role: "checkbox", "aria-checked": String(Boolean(e.fait)), "aria-label": e.fait ? `« ${e.titre} » : faite` : `Marquer « ${e.titre} » comme faite`, title: e.fait ? "Pas encore terminée" : "Terminer", onclick: (ev) => { ev.stopPropagation(); marquerFaite(e, !e.fait, { maj: redessiner }); } });
   }
+
+  const compact = haut < 34;
+  const classes = [
+    "bloc",
+    rdv ? "rdv" : "tache",
+    st,
+    epingle ? "epingle" : "",
+    metaPlan ? `etat-${metaPlan.etat}` : "",
+    haut < 50 ? "court" : "",
+    compact ? "bloc-compact" : "",
+    e.fait ? "faite" : "",
+    caseB ? "avec-case" : "",
+  ].filter(Boolean).join(" ");
+
   return h("div", {
-    class: `bloc ${rdv ? "rdv" : "tache"} ${st}${haut < 50 ? " court" : ""}${e.fait ? " faite" : ""}${caseB ? " avec-case" : ""}`,
-    style: { top: `${top}px`, height: `${haut}px`, left: `calc(8px + (100% - 8px) * ${col / n})`, width: `calc((100% - 8px) / ${n} - 4px)`, "--couleur": rdv ? "var(--encre-2)" : couleurProjet(e.projet) },
+    class: classes,
+    style: {
+      top: `${top}px`,
+      height: `${haut}px`,
+      left: `calc(8px + (100% - 8px) * ${col / n})`,
+      width: `calc((100% - 8px) / ${n} - 4px)`,
+      "--couleur": rdv ? "var(--encre)" : couleurBloc(e),
+    },
   },
-  h("button", { type: "button", class: "bloc-ouvrir", title: [e.titre, detail, ...marques].join(" · "), onclick: () => gerer(e, gestesDe(e)) },
-    h("span", { class: "t" }, rdv ? icone("cadenas") : null, h("span", { class: "tt" }, e.titre)),
-    h("span", { class: "h" }, detail),
-    marques.length && haut >= 66 ? h("span", { class: "marques" }, e.bloquee ? icone("pause") : icone("alerte"), marques.join(" · ")) : null),
+  h("button", { type: "button", class: "bloc-ouvrir", title: [e.titre, detail, e.pourquoi?.texte, ...marques].filter(Boolean).join(" · "), onclick: () => gerer(e, gestesDe(e)) },
+    h("span", { class: "t" },
+      rdv ? icone("cadenas") : epingle ? icone("epingle") : null,
+      h("span", { class: "tt" }, e.titre),
+      morceau,
+      metaPlan && metaPlan.etat !== "tient" ? h("span", { class: `badge-plan ${metaPlan.etat}` }, metaPlan.court) : null),
+    !compact ? h("span", { class: "h" }, detail, metaPlan?.etat === "tient" ? " · ✓" : "") : h("span", { class: "h h-compact" }, heure(e.debut)),
+    e.pourquoi?.texte && haut >= 68 ? h("span", { class: "pourquoi-court" }, e.pourquoi.texte) : null,
+    marques.length && haut >= 84 ? h("span", { class: "marques" }, e.bloquee ? icone("pause") : icone("alerte"), marques.join(" · ")) : null),
   caseB);
 }
 
-/** « Organiser ma journée avec Rémy » : le clic est le geste, la demande part dans un fil neuf (contrat C). */
 function lienOrganiser() {
-  return h("div", { class: "rangee organiser" }, bouton("Organiser ma journée avec Rémy", { classe: "texte petit", icone: "remy", onclick: () => {
-    local.ecrire("remy-envoi", { texte: BROUILLONS.journee, a: Date.now(), titre: titreFilJournee() });
-    ctx.aller("remy/nouvelle");
-  } }));
+  return h("div", { class: "rangee organiser" },
+    bouton("Organiser ma journée avec Rémy", { classe: "texte petit", icone: "remy", onclick: () => {
+      local.ecrire("remy-envoi", { texte: BROUILLONS.journee, a: Date.now(), titre: titreFilJournee() });
+      ctx.aller("remy/nouvelle");
+    } }),
+    bouton("Studio Semaine", { classe: "texte petit", icone: "studio", onclick: () => ctx.aller("plan/semaine") }));
 }
 
 // --- À faire aujourd'hui (sans créneau) et en retard ---
@@ -627,23 +902,19 @@ function ligneTache(t, { retard = false } = {}) {
   const e = sansCreneau(t, retard);
   const caseBtn = h("button", { type: "button", class: "case", role: "checkbox", "aria-checked": "false", "aria-label": `Terminer « ${t.titre} »`, onclick: () => terminer(e, sansSuite(e)) });
   const detail = detailTache(t, { enRetard: retard, noms: nomsEtiquettes(t.etiquettes) });
-  return h("li", { class: "ligne ligne-tache", style: { "--couleur": couleurProjet(t.projet) } },
+  return h("li", { class: "ligne ligne-tache", style: { "--couleur": couleurBloc(t) } },
     caseBtn,
     h("span", { class: "projet-trait" }),
     h("div", { class: "corps cliquable", role: "button", tabindex: "0", onclick: () => gerer(e, gestesDe(e)), onkeydown: (ev) => { if (ev.key === "Enter") gerer(e, gestesDe(e)); } },
       h("div", { class: "titre-ligne" }, t.titre),
       detail ? h("div", { class: `meta${retard ? " risque-texte" : ""}` }, retard ? icone("alerte") : null, h("span", null, detail)) : null,
+      t.pourquoi?.texte ? h("div", { class: "aide" }, t.pourquoi.texte) : null,
       t.bloquee ? h("div", { class: "marque-bloquee" }, icone("pause"), marqueBloquee(t.raison, t.bloqueePar, t.projetBloque)) : null,
       t.menaceBlocage ? h("div", { class: "marque-bloquee risque-texte" }, icone("alerte"), t.menaceBlocage) : null,
       marqueDebloque(t.debloque) ? h("div", { class: "marque-debloque" }, icone("fleche"), marqueDebloque(t.debloque)) : null),
     bouton("", { classe: "texte", icone: "curseurs", etiquette: `Gérer « ${t.titre} »`, onclick: () => gerer(e, gestesDe(e)) }));
 }
 
-/**
- * Une tâche cochée d'ici : barrée, avec son « Annuler » (LigneCochee). En
- * route vers Motion (envoyée d'ici ou par la file) ou en cours d'annulation :
- * elle tourne, comme sur l'iPhone, avant « pas encore envoyée ».
- */
 function ligneCochee(c) {
   const annuler = () => bouton("Annuler", { classe: "texte petit", etiquette: `Annuler la coche de « ${c.titre} »`, onclick: () => renoncerCochee(c.id, { apres }) });
   const etatC = (texte) => h("span", { class: "etat-cochee" }, texte);
@@ -656,6 +927,7 @@ function ligneCochee(c) {
   else if (c.ledgerId) fin = annuler();
   return h("li", { class: "ligne faite cochee" }, h("div", { class: "corps" }, h("div", { class: "titre-ligne" }, c.titre)), fin);
 }
+
 function dessinerRetards() {
   const j = journeeVue();
   if (!j) return vider(zones.retards);
@@ -674,7 +946,6 @@ function dessinerRetards() {
   vider(zones.retards, blocs);
 }
 
-// --- Menacées : la première, puis « Voir tout » (CarteMenacee de l'iPhone) ---
 function ligneMenacee(t) {
   return h("li", { class: "sujet menacee" },
     h("span", { class: "risque", style: { marginTop: "3px" } }, icone("alerte")),
@@ -684,8 +955,10 @@ function ligneMenacee(t) {
       t.action ? h("div", { class: "rangee serree", style: { marginTop: "6px" } },
         t.action.type === "repousser" && t.action.echeance
           ? bouton(t.action.libelle, { classe: "papier petit", onclick: (ev) => occupe(ev.currentTarget, () => decaler({ type: "tache", id: t.id, titre: t.titre }, new Date(t.action.echeance), { apres })) })
-          : bouton(t.action.libelle || "En parler à Rémy", { classe: "papier petit", icone: "remy", onclick: () => demanderARemy(BROUILLONS.menacee(t)) })) : null));
+          : bouton(t.action.libelle || "En parler à Rémy", { classe: "papier petit", icone: "remy", onclick: () => demanderARemy(BROUILLONS.menacee(t)) }),
+        sait("plan-studio-v1") ? bouton("Soulager", { classe: "texte petit", icone: "soulager", onclick: () => import("./studio.js").then((m) => m.ouvrirSoulager({ apres: () => charger({ discret: true }), contexte: ctx })) }) : null) : null));
 }
+
 function dessinerMenacees() {
   const faites = cochees.ids();
   const liste = (donnees?.menacees || []).filter((t) => !masquees.has(t.id) && !faites.has(t.id));
@@ -697,7 +970,6 @@ function dessinerMenacees() {
     liste.length > 1 ? bouton(menaceesTout ? "Seulement la première" : `Voir tout (${liste.length})`, { classe: "texte petit", onclick: () => { menaceesTout = !menaceesTout; dessinerMenacees(); } }) : null));
 }
 
-// --- Faire connaissance : l'onboarding, tant qu'il reste une étape ---
 function dessinerConnaissance() {
   const c = carteConnaissance(donnees?.setup);
   if (!c) return vider(zones.connaissance);
@@ -709,11 +981,6 @@ function dessinerConnaissance() {
     h("div", { class: "rangee", style: { marginTop: "12px" } }, bouton(c.libelle, { classe: "papier", onclick: (ev) => lancerEtape(c.session, ev.currentTarget) }))));
 }
 
-/**
- * Ouvre la conversation d'une étape (une seule par étape) : la reprend si
- * elle a des messages, sinon la crée, note l'étape « en cours » et envoie son
- * amorce (le clic est le geste, contrat C).
- */
 async function lancerEtape(s, btn) {
   const lib = btn?.querySelector(".lib");
   const avant = lib?.textContent;
@@ -749,7 +1016,6 @@ async function lancerEtape(s, btn) {
   if (lib && btn.isConnected) lib.textContent = avant;
 }
 
-// --- Le conseil du moment (vues/conseil.js) ---
 function dessinerConseil() {
   conseil?.maj({ dashboard: donnees });
 }

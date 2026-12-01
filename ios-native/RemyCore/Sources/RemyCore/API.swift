@@ -200,8 +200,8 @@ public final class ClientAPI: @unchecked Sendable {
         }
     }
 
-    private func envoyer(_ chemin: String, methode: String, corps: [String: Any]? = nil) async throws {
-        try await brut(chemin, methode: methode, corps: try corps.map { try JSONSerialization.data(withJSONObject: $0) })
+    func envoyer(_ chemin: String, methode: String, corps: [String: Any]? = nil, delai: TimeInterval = 30) async throws {
+        try await brut(chemin, methode: methode, corps: try corps.map { try JSONSerialization.data(withJSONObject: $0) }, delai: delai)
     }
 
     // MARK: Connexion
@@ -297,9 +297,13 @@ public final class ClientAPI: @unchecked Sendable {
         try await json(RituelTour.self, "api/rituel", delai: 20)
     }
 
-    /// La ligne du soir, rangée sur la tour pour la réflexion de nuit.
-    public func envoyerBilan(_ ressenti: String) async throws -> RetourBilan {
-        try await json(RetourBilan.self, "api/rituel/bilan", methode: "POST", corps: ["ressenti": ressenti], delai: 20)
+    /// La ligne du soir, rangée sur la tour pour la réflexion de nuit (et les jauges 30 s si renseignées).
+    public func envoyerBilan(_ ressenti: String, energie: Int? = nil, motivation: Int? = nil, avancement: String? = nil) async throws -> RetourBilan {
+        var corps: [String: Any] = ["ressenti": ressenti]
+        if let energie { corps["energie"] = energie }
+        if let motivation { corps["motivation"] = motivation }
+        if let avancement, !avancement.isEmpty { corps["avancement"] = avancement }
+        return try await json(RetourBilan.self, "api/rituel/bilan", methode: "POST", corps: corps, delai: 20)
     }
 
     public func mesures() async throws -> MesuresTour {

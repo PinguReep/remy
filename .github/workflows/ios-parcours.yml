@@ -41,9 +41,46 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Accès SSH à cadence-moteur (lecture seule)
+        shell: bash
+        env:
+          CADENCE_MOTEUR_DEPLOY_KEY: ${{ secrets.CADENCE_MOTEUR_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CADENCE_MOTEUR_DEPLOY_KEY:-}" ]; then
+            echo "::notice::CADENCE_MOTEUR_DEPLOY_KEY absent (ex. PR depuis un fork) : accès SSH à cadence-moteur ignoré."
+            exit 0
+          fi
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$CADENCE_MOTEUR_DEPLOY_KEY" | tr -d '\r' > "$HOME/.ssh/cadence_moteur_deploy_key"
+          chmod 600 "$HOME/.ssh/cadence_moteur_deploy_key"
+          for i in 1 2 3; do
+            ssh-keyscan -t ed25519 github.com >> "$HOME/.ssh/known_hosts" && grep -q '^github\.com ssh-ed25519 ' "$HOME/.ssh/known_hosts" && break
+            sleep 2
+          done
+          grep -q '^github\.com ssh-ed25519 ' "$HOME/.ssh/known_hosts"
+          cat >> "$HOME/.ssh/config" <<'EOF'
+
+          Host github-cadence-moteur
+            HostName github.com
+            User git
+            IdentityFile ~/.ssh/cadence_moteur_deploy_key
+            IdentitiesOnly yes
+            UserKnownHostsFile ~/.ssh/known_hosts
+            StrictHostKeyChecking yes
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+          git config --global url."git@github-cadence-moteur:PinguReep/cadence-moteur".insteadOf "ssh://git@github.com/PinguReep/cadence-moteur"
+          git config --global --add url."git@github-cadence-moteur:PinguReep/cadence-moteur".insteadOf "git@github.com:PinguReep/cadence-moteur"
+          git config --global --add url."git@github-cadence-moteur:PinguReep/cadence-moteur".insteadOf "https://github.com/PinguReep/cadence-moteur"
+          git config --global --add url."git@github-cadence-moteur:PinguReep/cadence-moteur".insteadOf "git://github.com/PinguReep/cadence-moteur"
+
       - name: Tour de démo pilotée (données fictives)
         run: |
           npm ci --omit=dev --ignore-scripts
+          rm -f "$HOME/.ssh/cadence_moteur_deploy_key"
           # Le pilote lance faux services + server.js, et les coupe ou les remet
           # à zéro à la demande des parcours (port 3099).
           nohup node ios-native/RemyParcours/tour-pilote.mjs > pilote.log 2>&1 &
@@ -51,6 +88,11 @@ jobs:
           cat pilote.log
           curl -sf http://127.0.0.1:3000/api/health > /dev/null
           curl -sf http://127.0.0.1:3099/etat
+
+      - name: Nettoyage de la clé SSH cadence-moteur
+        if: always()
+        shell: bash
+        run: rm -f "$HOME/.ssh/cadence_moteur_deploy_key"
 
       - name: Générer le projet Xcode
         working-directory: ios-native

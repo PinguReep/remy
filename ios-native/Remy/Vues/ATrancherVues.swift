@@ -370,11 +370,38 @@ struct RevueDimanche: View {
 
     @ViewBuilder
     private func troisDecisions(_ t: ATrancherModel) -> some View {
+        let leviers = ["Éliminer", "Simplifier", "Automatiser", "Déléguer", "Reporter"]
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Trois choses qui comptent pour la semaine qui vient. Rémy les garde sur ta tour ; tu peux en laisser vides.")
+                Text("Trois décisions de direction pour la semaine qui vient. Touche un levier pour amorcer une décision.")
                     .font(Police.texte(15)).foregroundStyle(Palette.encre2)
                     .fixedSize(horizontal: false, vertical: true)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(DomaineVie.allCases) { d in
+                            BadgeDomaine(domaine: d, compact: true)
+                        }
+                    }
+                }
+                Flux(espacement: 8) {
+                    ForEach(leviers, id: \.self) { levier in
+                        Button {
+                            Haptique.selection()
+                            let idx = decisions.firstIndex { $0.trimmingCharacters(in: .whitespaces).isEmpty } ?? 0
+                            if decisions[idx].isEmpty {
+                                decisions[idx] = "\(levier) : "
+                            }
+                        } label: {
+                            Text(levier)
+                                .font(Police.texte(13, .semibold))
+                                .foregroundStyle(Palette.encre)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 44)
+                                .background(Palette.fond2, in: Capsule())
+                        }
+                        .buttonStyle(Appui())
+                    }
+                }
                 ForEach(0..<3, id: \.self) { i in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text("\(i + 1)").font(Police.mono(15, .semibold)).foregroundStyle(Palette.signal).frame(width: 18)

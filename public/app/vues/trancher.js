@@ -9,8 +9,8 @@
 import { api, ecrire, remplacer, nouvelId, seg, sait } from "../api.js";
 import { h, vider, icone, bouton, dire, direErreur, squelette, blocErreur, vide, local, feuille, texteErreur } from "../ui.js";
 import * as R from "../analyse/rituel.js";
-import { couleurProjet } from "../couleurs.js";
-import { terminer, decaler, echeanceDans } from "./gerer.js";
+import { couleurProjet, cleDomaine, DOMAINES_VIE, estModeSombre } from "../couleurs.js";
+import { terminer, decaler, bloquer, echeanceDans } from "./gerer.js";
 
 const MINUTE = 60e3;
 /** Un fil supprimé attend ce délai avant de partir (« Annuler » d'abord : une suppression de fil ne se rattrape pas). */
@@ -322,8 +322,68 @@ export function creerTrancher(ctx, { relire } = {}) {
       }
       const domaines = r.domaines || [];
       const glissees = r.glissees || [];
+      const sombre = estModeSombre();
+
+      // Agrégation par domaine de vie (Travail, Terrain, Musique, Perso, Investissements de bonheur)
+      const totauxVie = { travail: 0, terrain: 0, musique: 0, perso: 0, bonheur: 0 };
+      for (const d of domaines) {
+        const cle = cleDomaine(d.nom) || "travail";
+        totauxVie[cle] = (totauxVie[cle] || 0) + Math.max(15, d.minutes || (d.fait || 1) * 30);
+      }
+      const sommeVie = Object.values(totauxVie).reduce((a, b) => a + b, 0);
+      const barreEquilibre = sommeVie > 0 ? h("div", { class: "equilibre-domaines" },
+        h("div", { class: "rangee", style: { justifyContent: "space-between" } },
+          h("strong", { style: { fontSize: "13.5px" } }, "Équilibre CEO · Travail, Musique & Investissements de bonheur"),
+          totauxVie.musique === 0 || totauxVie.bonheur === 0
+            ? h("span", { class: "risque" }, icone("alerte"), totauxVie.bonheur === 0 ? "0 min d'investissement de bonheur" : "0 min de musique")
+            : h("span", { class: "puce" }, "Équilibre sain")),
+        h("div", { class: "barre-equilibre" },
+          Object.entries(totauxVie).filter(([, m]) => m > 0).map(([cle, mins]) => {
+            const meta = DOMAINES_VIE[cle] || DOMAINES_VIE.travail;
+            return h("span", {
+              style: { width: `${Math.max(4, Math.round((mins / sommeVie) * 100))}%`, background: sombre ? meta.sombre : meta.clair },
+              title: `${meta.libelle} : ${R.dureeCourte(mins)}`,
+            });
+          })),
+        h("div", { class: "rangee", style: { flexWrap: "wrap", gap: "10px", fontSize: "12px", color: "var(--encre-2)" } },
+          Object.entries(totauxVie).map(([cle, mins]) => {
+            const meta = DOMAINES_VIE[cle];
+            return h("span", { class: "rangee", style: { gap: "5px" } },
+              h("span", { class: "trancher-point", style: { background: sombre ? meta.sombre : meta.clair } }),
+              `${meta.court} (${mins > 0 ? R.dureeCourte(mins) : "0"})`);
+          }))) : null;
+
+      const agirLevier = async (levier, x) => {
+        const titre = x.titre || x.nom || String(x);
+        const id = x.id || null;
+        if (levier === "eliminer") {
+          if (id) {
+            await ecrire("/api/motion/apply", { actions: [{ type: "supprimer", id, nom: titre }], resume: `Revue CEO : éliminer « ${titre} »`, idCommande: nouvelId() }).catch(() => null);
+          }
+          r.glissees = (r.glissees || []).filter((item) => item !== x);
+          o.dessiner();
+          dire(`« ${titre} » éliminée pour de bon.`, { genre: "succes" });
+        } else if (levier === "simplifier") {
+          local.ecrire("remy-question", { texte: `Revue CEO — aide-moi à simplifier par 2 la tâche qui glisse : « ${titre} ». Quel est le plus petit livrable acceptable en 20 minutes ?`, a: Date.now() });
+          o.f.fermer();
+          ctx.aller("remy/nouvelle");
+        } else if (levier === "automatiser") {
+          local.ecrire("remy-question", { texte: `Revue CEO — comment automatiser ou créer un modèle réutilisable pour ne plus refaire à la main : « ${titre} » ?`, a: Date.now() });
+          o.f.fermer();
+          ctx.aller("remy/nouvelle");
+        } else if (levier === "deleguer") {
+          if (id) await bloquer({ id, titre }, true, "Délégué / en attente externe", { apres: () => relire?.() });
+          else dire(`Note « Déléguer : ${titre} » prête dans Rémy.`);
+        } else if (levier === "reporter") {
+          if (id) await decaler({ type: "tache", id, titre }, echeanceDans(7), { apres: () => relire?.() });
+          r.glissees = (r.glissees || []).filter((item) => item !== x);
+          o.dessiner();
+        }
+      };
+
       return [
         h("p", { class: "trancher-resume" }, R.resumeSemaine(r)),
+        barreEquilibre,
         domaines.length
           ? h("ul", { class: "liste trancher-domaines" }, domaines.map((d) => h("li", { class: "ligne" },
             h("span", { class: "trancher-point", style: { background: couleurProjet(d.nom) } }),
@@ -331,9 +391,13 @@ export function creerTrancher(ctx, { relire } = {}) {
             h("span", { class: "trancher-chiffres" }, h("span", null, R.ligneDomaine(d)), d.minutes > 0 ? h("span", { class: "mono" }, R.dureeCourte(d.minutes)) : null))))
           : vide(null, "Rien de coché par Rémy ces 7 derniers jours. Une semaine calme, ou cochée ailleurs que dans l'app."),
         glissees.length ? [
-          h("h3", { class: "titre-section trancher-sous" }, "Ce qui a glissé", h("span", { class: "compte" }, `(${glissees.length})`)),
-          h("ul", { class: "trancher-glissees" }, glissees.slice(0, 8).map((x) => h("li", null, R.ligneGlissee(x)))),
-          h("p", { class: "aide" }, "Tu peux les régler à l'étape « À trancher » : Fait, Demain ou Abandonner."),
+          h("h3", { class: "titre-section trancher-sous" }, "Matrice de levier sur ce qui a glissé", h("span", { class: "compte" }, `(${glissees.length})`)),
+          h("p", { class: "aide" }, "Une tâche qui glisse plusieurs fois demande une décision de dirigeant : éliminer, simplifier, automatiser, déléguer ou reporter."),
+          h("div", { class: "matrice-levier" }, glissees.slice(0, 8).map((x) => h("div", { class: "ligne-levier" },
+            h("strong", { style: { fontSize: "14px" } }, R.ligneGlissee(x)),
+            h("div", { class: "boutons-levier" },
+              [["eliminer", "Éliminer", "corbeille"], ["simplifier", "Simplifier", "compresser"], ["automatiser", "Automatiser", "eclair"], ["deleguer", "Déléguer", "personne"], ["reporter", "Reporter (+7j)", "horloge"]].map(([cle, lib, ic]) =>
+                bouton(lib, { classe: "papier petit", icone: ic, onclick: () => agirLevier(cle, x) })))))),
         ] : null,
       ];
     };

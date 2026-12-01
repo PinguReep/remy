@@ -37,6 +37,10 @@ final class EtatInterface {
     /// Le rendez-vous quotidien (24/10) : briefing du matin, bilan du soir.
     var briefingOuvert = false
     var bilanOuvert = false
+    /// Mode « Soulager ma semaine » (arbitrages A / B / C).
+    var soulagerOuvert = false
+    /// Vrai si un brouillon non enregistré est ouvert dans le Studio Calendrier.
+    var brouillonStudioSale = false
 }
 
 enum ModeConseil: Equatable { case detail, pourquoi }
@@ -95,9 +99,14 @@ struct OngletsView: View {
                     .zIndex(1)
                 }
                 if ui.journeeEtendue {
-                    Surimpression(fermer: { ui.journeeEtendue = false }, depuisLeBas: false) { JourneeEtendue() }
-                        .transition(.opacity)
-                        .zIndex(2)
+                    Surimpression(fermer: {
+                        ui.journeeEtendue = false
+                        ui.brouillonStudioSale = false
+                    }, depuisLeBas: false, brouillonSale: ui.brouillonStudioSale) {
+                        JourneeEtendue()
+                    }
+                    .transition(.opacity)
+                    .zIndex(2)
                 }
                 if let mode = ui.conseil {
                     Surimpression(fermer: { ui.conseil = nil }, depuisLeBas: false) { ConseilPanneau(mode: mode) }
@@ -120,6 +129,7 @@ struct OngletsView: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: ui.suite)
         .environment(ui)
         .sheet(isPresented: $ui.choixTache) { ChoixTache().environment(ui) }
+        .sheet(isPresented: $ui.soulagerOuvert) { SoulagerSemaineVue().environment(ui) }
         .sheet(isPresented: $ui.historiqueOuvert) { HistoriqueView() }
         .sheet(isPresented: $ui.filtreDemo) { FiltreRappelsVue() }
         .sheet(isPresented: Binding(get: { ui.onboardingDemo != nil }, set: { if !$0 { ui.onboardingDemo = nil } })) {
@@ -134,7 +144,8 @@ struct OngletsView: View {
             NouveautesFeuille(lot: lot, fini: { app.nouveautes.fermer() }, pageVue: { app.nouveautes.pageVue($0) })
         }
         .sheet(item: $ui.modifier) { e in
-            ModifierTache(id: e.id, titre: e.titre, echeance: e.echeance, duree: e.duree, priorite: e.priorite)
+            ModifierTache(id: e.id, titre: e.titre, echeance: e.echeance, duree: e.duree, priorite: e.priorite,
+                          horaire: e.horaire, echeanceType: e.echeanceType)
         }
         // « À trancher », la revue du dimanche, le tri des retards (24/10).
         .feuillesTri()
@@ -152,14 +163,21 @@ struct OngletsView: View {
                 app.chat.marquerVu()
             }
         }
-        // Les rappels sonnent sur l'iPhone : reprogrammés à chaque changement.
-        .task(id: app.carnet.rappels) { await Notifications.planifier(app.carnet.rappels) }
+        // Les rappels et les rendez-vous de l'agenda sonnent sur l'iPhone : reprogrammés à chaque changement.
+        .task(id: app.carnet.rappels) {
+            let rdvs = (app.tableau.journee?.items ?? []).filter(\.estRendezVous) + app.semaine.jours().flatMap(\.rendezVous)
+            await Notifications.planifier(app.carnet.rappels, rendezVousAgenda: rdvs)
+        }
         // L'activité en direct suit la journée (prolongée, cochée, l'heure
         // passée) et démarre seule si Sam le veut ; rien en arrière-plan. Le
         // widget « Maintenant » se relit si ce qu'il montre a changé.
         .onChange(of: app.tableau.journee) { _, j in
             WidgetsAJour.journee(j)
-            Task { await ActiviteEnDirect.partagee.suivre() }
+            Task {
+                await ActiviteEnDirect.partagee.suivre()
+                let rdvs = (j?.items ?? []).filter(\.estRendezVous) + app.semaine.jours().flatMap(\.rendezVous)
+                await Notifications.planifier(app.carnet.rappels, rendezVousAgenda: rdvs)
+            }
         }
         .task(id: scene) {
             guard scene == .active else { return }
@@ -314,7 +332,50 @@ extension OngletsView {
             }
         case "rappel-quand", "rappel-fiche", "rappel-fiche-lieu":
             ui.cheminProjets = [.rappels]
-        case "journee-etendue", "semaine", "demain": ui.journeeEtendue = true
+        case "journee-etendue", "semaine", "demain", "studio-plan":
+            if ecran == "studio-plan", app.studio.plan == nil {
+                app.studio.montrerPourCapture(plan: PlanStudio(horairesNommes: HoraireNomme.catalogueParDefaut))
+            }
+            ui.journeeEtendue = true
+        case "soulager":
+            if app.studio.soulagement == nil {
+                app.studio.montrerPourCapture(soulagement: PlanSoulagement(
+                    surcharge: true,
+                    manqueMin: 90,
+                    scenarios: [
+                        ScenarioSoulagement(id: "A", etiquette: "A", titre: "Alléger les tâches souples",
+                                            description: "Protège tes deux échéances fermes et glisse deux tâches souples à lundi.",
+                                            effets: ["« Commander les mèches en coton » → lundi matin",
+                                                     "« Trier les factures du mois » → mardi 09:00"],
+                                            gainMin: 95),
+                        ScenarioSoulagement(id: "B", etiquette: "B", titre: "Ouvrir 1 h 30 samedi matin",
+                                            description: "Garde tout cette semaine grâce à une session courte samedi à 10:00.",
+                                            effets: ["« Retoucher les photos » placé samedi 10:00–11:30"],
+                                            gainMin: 90),
+                        ScenarioSoulagement(id: "C", etiquette: "C", titre: "Incuber les pistes secondaires",
+                                            description: "Met en pause ce qui ne sert pas tes 3 projets phares.",
+                                            effets: ["« Dossier subvention rue des Lilas » → Incubateur"],
+                                            gainMin: 60),
+                    ],
+                    vieillesTaches: [
+                        TacheResume(id: "v1", titre: "Classer les reçus d'atelier", projet: "Boutiques", duree: 25),
+                    ]
+                ))
+            }
+            ui.soulagerOuvert = true
+        case "incubateur":
+            if app.incubateur.idees.isEmpty {
+                app.incubateur.montrerPourCapture([
+                    IdeeIncubateur(id: "inc-1", texte: "Série limitée bougies cèdre & figue pour l'hiver", domaine: "travail"),
+                    IdeeIncubateur(id: "inc-2", texte: "Session acoustique filmée à l'atelier", domaine: "musique"),
+                    IdeeIncubateur(id: "inc-3", texte: "Carnet d'adresses céramistes à Porto", domaine: "bonheur"),
+                ])
+            }
+            app.onglet = .projets
+        case "taches-agenda":
+            app.reglagesOuverts = true
+        case "nouveautes-studio":
+            app.nouveautes.montrerPourCapture(["taches-et-agenda-remy", "studio-plan", "focus-domino", "incubateur-idees"])
         case "nouveautes": app.nouveautes.montrerPourCapture(["hors-app"])
         case "nouveautes-activite-pc": app.nouveautes.montrerPourCapture(["activite-pc"])
         case "nouveautes-fil-du-jour": app.nouveautes.montrerPourCapture(["fil-du-jour"])

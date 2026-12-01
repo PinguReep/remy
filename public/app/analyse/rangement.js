@@ -45,11 +45,12 @@ export function pret(e) {
 }
 
 /** Où l'élément ira, en mots (récapitulatif avant validation). */
-export function destination(e, { agenda = false } = {}) {
+export function destination(e, { agenda = false, sourceTaches = "motion" } = {}) {
   const date = e.quand != null ? (e.heureConnue === true ? `${jourSemaineCourt(e.quand)} ${heure(e.quand)}` : jourSemaineCourt(e.quand)) : null;
   const d = e.dureeMin ? `, ${duree(e.dureeMin)}` : "";
+  const moteur = sourceTaches === "remy" ? "Rémy" : "Motion";
   switch (e.nature) {
-    case "tache": return `Tâche Motion${date ? `, avant le ${date}` : ""}${d}`;
+    case "tache": return `Tâche ${moteur}${date ? `, avant le ${date}` : ""}${d}`;
     case "rappel": return `Rappel${date ? ` le ${date}` : ", sans date"}`;
     case "contrainte": return `Rappel${date ? ` le ${date}` : ""} (pas de créneau bloqué)`;
     case "liste": return `Liste « ${e.liste || "Courses"} »${(e.articles?.length || 0) > 1 ? ` · ${e.articles.length} articles` : ""}`;
@@ -188,7 +189,7 @@ const raison = (err) => (typeof err === "string" ? err : err?.message) || "erreu
  * Rend { faits, echecs, dejaLa, regles } — `regles` : les clés rangées ou déjà
  * là ; un nouveau « Ranger » ne renvoie que ce qui a raté.
  */
-export async function ranger(elements, { appel, connu = {}, agenda = false, graine = "capture", nouvelId = () => `cmd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, surAuth } = {}) {
+export async function ranger(elements, { appel, connu = {}, agenda = false, sourceTaches = "motion", graine = "capture", nouvelId = () => `cmd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, surAuth } = {}) {
   const bilan = { faits: [], echecs: [], dejaLa: [], regles: [] };
   connu.listes ||= [];
   connu.dossiers ||= [];
@@ -221,12 +222,20 @@ export async function ranger(elements, { appel, connu = {}, agenda = false, grai
         case "liste": {
           const nom = e.liste || "Courses";
           let l = connu.listes.find((x) => egal(x.nom, nom));
+          const articles = e.articles?.length ? e.articles : [titre];
+          if (l && String(l.id).startsWith("liste-")) {
+            const r = await appel("/api/listes/articles", { methode: "POST", corps: { articles: articles.map((t) => String(t).slice(0, 200)), texte: articles.join(", "), liste: l.nom || nom } });
+            const dejaTextes = (r?.dejaLa || []).map((x) => `« ${x.texte} »`);
+            const nbAjoutes = (r?.ajoutes || r?.articles || []).length;
+            if (nbAjoutes > 0) bilan.faits.push(`liste « ${l.nom} »`);
+            if (dejaTextes.length) bilan.dejaLa.push(`${dejaTextes.join(", ")} (liste « ${l.nom} »)`);
+            break;
+          }
           if (!l) {
             l = { id: idDe(e, "-liste"), nom };
             await appel(`/api/listes/${encodeURIComponent(l.id)}`, { methode: "PUT", corps: { nom, ordre: connu.listes.length } });
             connu.listes.push(l);
           }
-          const articles = e.articles?.length ? e.articles : [titre];
           const elementsListe = articles.map((t, i) => ({ id: idDe(e, `-${i}`), texte: String(t).slice(0, 200), fait: false }));
           const r = await appel(`/api/listes/${encodeURIComponent(l.id)}/elements`, { methode: "POST", corps: { elements: elementsListe } });
           const deja = new Set((r?.dejaLa || []).map((x) => x.id));
@@ -277,6 +286,7 @@ export async function ranger(elements, { appel, connu = {}, agenda = false, grai
     if (!differe && bilan.echecs.length === avant) bilan.regles.push(e.cle);
   }
   // Les tâches partent ensemble : une écriture par lot de 6.
+  const nomMoteur = sourceTaches === "remy" ? "Rémy" : "Motion";
   for (const lot of lots(taches)) {
     let etats;
     try {
@@ -288,8 +298,8 @@ export async function ranger(elements, { appel, connu = {}, agenda = false, grai
     }
     lot.forEach((t, k) => {
       const x = etats[k];
-      if (x.etat === "fait") bilan.faits.push(`« ${t.titre} » (Motion)`);
-      else if (x.etat === "dejaLa") bilan.dejaLa.push(`« ${t.titre} » (Motion)`);
+      if (x.etat === "fait") bilan.faits.push(`« ${t.titre} » (${nomMoteur})`);
+      else if (x.etat === "dejaLa") bilan.dejaLa.push(`« ${t.titre} » (${nomMoteur})`);
       else bilan.echecs.push(`« ${t.titre} » : ${x.erreur}`);
       if (x.etat !== "echec") bilan.regles.push(t.cle);
     });

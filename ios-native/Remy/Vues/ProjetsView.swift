@@ -55,8 +55,25 @@ struct ProjetsView: View {
                     }
                     etat
                     if let l = p.liste, !l.projets.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            TitreSection(texte: "En cours", compte: l.projets.count).padding(.horizontal, 6)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .firstTextBaseline) {
+                                TitreSection(texte: l.projets.count > 3 ? "Projets phares & en cours" : "En cours", compte: l.projets.count)
+                                Spacer()
+                                if l.projets.count > 3 {
+                                    Text("Focus : 3 phares max")
+                                        .font(Police.mono(11, .medium))
+                                        .foregroundStyle(Palette.attention)
+                                }
+                            }
+                            .padding(.horizontal, 6)
+
+                            if l.projets.count > 3 {
+                                Text("Garder au plus 3 projets phares actifs évite la dispersion. Les suivants peuvent attendre dans l'Incubateur.")
+                                    .font(Police.texte(13))
+                                    .foregroundStyle(Palette.encre2)
+                                    .padding(.horizontal, 6)
+                            }
+
                             VStack(spacing: 0) {
                                 ForEach(Array(l.projets.enumerated()), id: \.element.id) { i, projet in
                                     LigneProjet(projet: projet)
@@ -68,13 +85,17 @@ struct ProjetsView: View {
                             .padding(.horizontal, 14)
                             .carte(rayon: 18)
                             if let n = l.sansProjet, n > 0 {
-                                Text("\(n) tâche\(n > 1 ? "s" : "") sans projet dans Motion.")
+                                Text("\(n) tâche\(n > 1 ? "s" : "") sans projet.")
                                     .font(Police.texte(13))
                                     .foregroundStyle(Palette.encre3)
                                     .padding(.horizontal, 6)
                             }
                         }
                         .padding(.horizontal, 16)
+                    }
+                    if app.incubateur.disponible || !app.incubateur.idees.isEmpty {
+                        SectionIncubateur()
+                            .padding(.horizontal, 16)
                     }
                     if app.organisation.dossiersDisponibles { SectionDossiers() }
                     // Tes conversations d'ailleurs : Claude Code, T3, ChatGPT (29/10).
@@ -99,7 +120,8 @@ struct ProjetsView: View {
             async let c: Void = app.carnet.charger()
             async let o: Void = app.organisation.charger()
             async let x: Void = app.conversationsExternes.charger()
-            _ = await (p, c, o, x)
+            async let inc: Void = app.incubateur.charger()
+            _ = await (p, c, o, x, inc)
         }
         .sheet(isPresented: $memoire) { MemoireView() }
         .sheet(item: $ficheRappel) { FicheRappel(rappel: $0) }
@@ -343,5 +365,131 @@ private struct CarteMemoire: View {
         }
         .buttonStyle(.plain)
         .carte(rayon: 18)
+    }
+}
+
+// MARK: - Incubateur d'idées (incubateur-v1)
+
+struct SectionIncubateur: View {
+    @Environment(AppModel.self) private var app
+    @State private var saisie = ""
+    @State private var envoi = false
+
+    var body: some View {
+        let inc = app.incubateur
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                TitreSection(texte: "Incubateur", compte: inc.idees.isEmpty ? nil : inc.idees.count)
+                Spacer()
+                Text("Hors planning")
+                    .font(Police.mono(11, .medium))
+                    .foregroundStyle(Palette.encre3)
+            }
+            .padding(.horizontal, 6)
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "lightbulb.max")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Palette.signal)
+                    TextField("Une piste à laisser mûrir…", text: $saisie)
+                        .font(Police.texte(15))
+                        .submitLabel(.done)
+                        .onSubmit { ajouter() }
+                    if !saisie.trimmingCharacters(in: .whitespaces).isEmpty {
+                        Button(envoi ? "…" : "Garder") { ajouter() }
+                            .font(Police.texte(14, .semibold))
+                            .foregroundStyle(Palette.signal)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .buttonStyle(.plain)
+                            .disabled(envoi)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 46)
+                .background(Palette.fond2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                if inc.idees.isEmpty {
+                    Text("Aucune piste en attente : les idées floues restent ici au chaud tant qu'elles ne sont pas prêtes à devenir une tâche ou un projet.")
+                        .font(Police.texte(13))
+                        .foregroundStyle(Palette.encre2)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(inc.idees.enumerated()), id: \.element.id) { idx, idee in
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(alignment: .top, spacing: 8) {
+                                    Text(idee.texte)
+                                        .font(Police.texte(15, .medium))
+                                        .foregroundStyle(Palette.encre)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 4)
+                                    if let d = idee.domaine, !d.isEmpty {
+                                        BadgeDomaine(domaine: DomaineVie.depuis(horaire: d), compact: true)
+                                    }
+                                }
+                                HStack(spacing: 8) {
+                                    boutonIncubateur("→ Tâche", icone: "checkmark.circle") {
+                                        Task { _ = await inc.promouvoir(idee, vers: "tache") }
+                                    }
+                                    boutonIncubateur("→ Projet", icone: "folder.badge.plus") {
+                                        Task { _ = await inc.promouvoir(idee, vers: "projet") }
+                                    }
+                                    Spacer(minLength: 4)
+                                    Button {
+                                        Haptique.leger()
+                                        Task { await inc.supprimer(idee) }
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.system(size: 13, weight: .medium))
+                                            .foregroundStyle(Palette.encre3)
+                                            .frame(width: 44, height: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Retirer « \(idee.texte) » de l'Incubateur")
+                                }
+                            }
+                            .padding(.vertical, 10)
+                            if idx < inc.idees.count - 1 {
+                                Rectangle().fill(Palette.filet).frame(height: 1)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(14)
+            .carte(rayon: 18)
+        }
+        .task { await inc.charger() }
+    }
+
+    private func boutonIncubateur(_ titre: String, icone: String, action: @escaping () -> Void) -> some View {
+        Button {
+            Haptique.leger()
+            action()
+        } label: {
+            Label(titre, systemImage: icone)
+                .font(Police.texte(12, .semibold))
+                .foregroundStyle(Palette.encre)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 44)
+                .background(Palette.fond2, in: Capsule())
+        }
+        .buttonStyle(Appui())
+    }
+
+    private func ajouter() {
+        let propre = saisie.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !propre.isEmpty, !envoi else { return }
+        envoi = true
+        Haptique.leger()
+        Task {
+            if await app.incubateur.ajouter(propre) {
+                saisie = ""
+                Haptique.succes()
+            }
+            envoi = false
+        }
     }
 }

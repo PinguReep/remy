@@ -49,22 +49,40 @@ export const ACTIONS = {
 const ICONES = { tache: "coche", idee: "plateauRanger", liste: "panier", rappel: "cloche", retenir: "ampoule", question: "remy", projet: "dossier" };
 const ICONES_NATURE = { tache: "coche", rappel: "cloche", contrainte: "sablier", liste: "panier", note: "note", "rendez-vous": "calendrier", projet: "dossier" };
 
+export function estCaptureRdvAgenda(a, brut, { agenda = false } = {}) {
+  if (!agenda || !a || !a.devine) return false;
+  const b = badgeAutomatiqueNoter(brut, a);
+  return Boolean(b.estRdv && a.date?.quand && a.date.heureDite !== false);
+}
+
+export function libelleActionNoter(genre, { sourceTaches = "motion", rdvAgenda = false } = {}) {
+  if (rdvAgenda) return "Créer le rendez-vous";
+  if (genre === "tache") return sourceTaches === "remy" ? "Ajouter à Rémy" : ACTIONS.tache;
+  return ACTIONS[genre] || "Envoyer";
+}
+
 // Ce que la tour sait déjà (listes, dossiers, projets, étiquettes, agenda,
-// dictée), lu une fois par ouverture.
-let connu = { listes: null, dossiers: null, projets: null, etiquettes: null, agenda: null, transcription: null };
+// sources actives, dictée), lu une fois par ouverture.
+let connu = { listes: null, dossiers: null, projets: null, etiquettes: null, agenda: null, sourceTaches: "motion", sourceAgenda: "google", transcription: null };
 async function lireConnu() {
-  const [l, d, p, e, g, t] = await Promise.allSettled([
+  const [l, d, p, e, g, t, reg] = await Promise.allSettled([
     api("/api/listes"), api("/api/dossiers"), api("/api/projets"), api("/api/etiquettes"),
     api("/api/google/status", { delai: 8000 }), api("/api/transcribe", { delai: 8000 }),
+    api("/api/reglages", { delai: 8000 }),
   ]);
   const ok = (x) => x.status === "fulfilled";
+  const srcTaches = ok(reg) ? (reg.value?.sourceTaches || reg.value?.taches || connu.sourceTaches) : connu.sourceTaches;
+  const srcAgenda = ok(reg) ? (reg.value?.sourceAgenda || reg.value?.agendaSource || connu.sourceAgenda) : connu.sourceAgenda;
+  const googleConnecte = ok(g) ? g.value?.connecte === true : false;
   connu = {
     listes: ok(l) ? l.value?.listes || [] : connu.listes,
     dossiers: ok(d) ? d.value?.dossiers || [] : connu.dossiers,
     projets: ok(p) ? p.value?.projets || [] : connu.projets,
     etiquettes: ok(e) ? e.value?.etiquettes || [] : connu.etiquettes,
-    // L'agenda branché (connecté, pas seulement configuré) : un rendez-vous daté y va.
-    agenda: ok(g) ? g.value?.connecte === true : connu.agenda,
+    sourceTaches: srcTaches || "motion",
+    sourceAgenda: srcAgenda || "google",
+    // L'agenda est actif dès que `sourceAgenda === "remy"` OU que Google Calendar est connecté !
+    agenda: srcAgenda === "remy" || googleConnecte || (!ok(g) && !ok(reg) ? connu.agenda : false),
     transcription: ok(t) ? t.value?.available !== false : connu.transcription,
   };
   return connu;
@@ -103,16 +121,21 @@ const decrireDate = (a, maintenant = new Date()) => {
  * `nomListe` : la liste visée (null : « Courses (créée) ») ; `nomParent` : où
  * ira le dossier (null : à part).
  */
-export function phraseApercu(a, brut, { carnet = true, dossiers = true, micro = false, nomListe = null, nomParent = null, maintenant = new Date() } = {}) {
+export function phraseApercu(a, brut, { carnet = true, dossiers = true, micro = false, nomListe = null, nomParent = null, maintenant = new Date(), sourceTaches = "motion", agenda = false, sourceAgenda = "google" } = {}) {
   const propre = String(brut || "").trim();
   // Le champ vide dit aussi qu'une image se colle ici (contre-relecture du 30/10, tour 2).
   if (!propre) return micro ? "Écris, dicte ou colle une image : Rémy devine où le ranger." : "Écris ou colle une image : Rémy devine où le ranger.";
+  if (estCaptureRdvAgenda(a, brut, { agenda })) {
+    const cibleAgenda = sourceAgenda === "remy" ? "Agenda de Rémy" : "Agenda";
+    return `Rendez-vous → ${cibleAgenda} · ${R.quandRappel(a.date.quand.getTime(), maintenant)} : « ${a.titre} »`;
+  }
+  const moteur = sourceTaches === "remy" ? "Rémy" : "Motion";
   switch (a.genre) {
     case "tache": {
       const d = a.date;
-      if (!d) return "Tâche → Motion lui trouvera un créneau";
+      if (!d) return `Tâche → ${moteur} lui trouvera un créneau`;
       // Le jour compris reste une date limite, jamais un créneau fixe.
-      return `Tâche « ${a.titre} » → Motion lui trouvera un créneau avant l'échéance : ${d.dejaPassee ?? echeanceLongue(d.echeance, maintenant)}`;
+      return `Tâche « ${a.titre} » → ${moteur} lui trouvera un créneau avant l'échéance : ${d.dejaPassee ?? echeanceLongue(d.echeance, maintenant)}`;
     }
     case "idee":
       return dossiers ? "Idée → gardée dans « Idées » (Projets), rien n'est planifié" : "Les Idées arriveront avec la mise à jour de ta tour.";
@@ -138,7 +161,7 @@ export function phraseApercu(a, brut, { carnet = true, dossiers = true, micro = 
       return "Question → s'ouvre chez Rémy, prête à envoyer";
     case "projet":
       if (!dossiers) return "Les sous-projets arriveront avec la mise à jour de ta tour.";
-      return `Dossier « ${a.projet?.titre || propre} »${nomParent ? ` dans « ${nomParent} »` : " à part"} (Remy ; pas de projet Motion)`;
+      return `Dossier « ${a.projet?.titre || propre} »${nomParent ? ` dans « ${nomParent} »` : " à part"} ${sourceTaches === "remy" ? "(dans Projets)" : "(Remy ; pas de projet Motion)"}`;
     default:
       return "";
   }
@@ -157,8 +180,27 @@ export function prete(a, brut, { carnet = true, dossiers = true } = {}) {
 }
 
 /** Les requêtes d'une capture (dans l'ordre) et de quoi la défaire. */
-function preparer(a, texteBrut, id, { liste, etiquettes = [], parent = null } = {}) {
+function preparer(a, texteBrut, id, { liste, etiquettes = [], parent = null, rdvAgenda = false } = {}) {
   const titre = (a.titre || texteBrut).slice(0, 500);
+  if (rdvAgenda && a.date?.quand) {
+    const debutMs = a.date.quand.getTime();
+    const finMs = debutMs + 3600e3;
+    return {
+      genreEffectif: "rdv",
+      resume: `Rendez-vous « ${court(titre)} », ${quand(debutMs)}`,
+      titre,
+      requetes: [{
+        chemin: "/api/google/apply",
+        corps: {
+          actions: [{ type: "creer", titre: titre.slice(0, 200), debut: isoLocal(new Date(debutMs)), fin: isoLocal(new Date(finMs)), duree: 60 }],
+          resume: "Noté depuis le site",
+          origine: "capture",
+          idCommande: id,
+        },
+        delai: 90000,
+      }],
+    };
+  }
   switch (a.genre) {
     case "tache": {
       const action = { type: "creer", nom: titre.slice(0, 200) };
@@ -166,6 +208,14 @@ function preparer(a, texteBrut, id, { liste, etiquettes = [], parent = null } = 
       return { resume: `Tâche « ${court(titre)} »`, titre, requetes: [{ chemin: "/api/motion/apply", corps: { actions: [action], resume: "Noté depuis le site", origine: "capture", idCommande: id }, delai: 150000 }] };
     }
     case "idee": {
+      if (sait("incubateur-v1")) {
+        return {
+          resume: `Idée Incubateur « ${court(titre)} »`,
+          titre,
+          requetes: [{ chemin: "/api/incubateur", corps: { id, titre, texte: titre } }],
+          defaire: { chemin: `/api/incubateur/${seg(id)}`, methode: "DELETE" },
+        };
+      }
       const requetes = [];
       if (!(connu.dossiers || []).some((d) => d.id === "idees")) requetes.push({ chemin: "/api/dossiers/idees", methode: "PUT", corps: { nom: "Idées", parent: null, ordre: -2 }, siAbsent: "idees" });
       requetes.push({ chemin: "/api/dossiers/idees/notes", corps: { notes: [{ id, texte: titre, fait: false }] } });
@@ -174,6 +224,17 @@ function preparer(a, texteBrut, id, { liste, etiquettes = [], parent = null } = 
     case "liste": {
       const articles = a.articles.length ? a.articles : [titre];
       const elements = articles.map((t, i) => ({ id: `${id}-${i}`, texte: t.slice(0, 200), fait: false }));
+      if (liste?.id && String(liste.id).startsWith("liste-") && sait("listes-v1")) {
+        return {
+          resume: `${articles.length > 1 ? `${articles.length} articles` : `« ${court(articles[0])} »`} dans « ${liste.nom || "Courses"} »`,
+          titre,
+          requetes: [{ chemin: "/api/listes/articles", corps: { articles: articles.map((t) => t.slice(0, 200)), texte: articles.join(", "), liste: liste.nom || "Courses" } }],
+          elements,
+          nomListe: liste.nom || "Courses",
+          estArticlesV2: true,
+          defaireElements: (ids) => ids.map((eid) => ({ chemin: `/api/listes/articles/${seg(eid)}`, methode: "DELETE" })),
+        };
+      }
       const requetes = [];
       let lid = liste?.id;
       if (!lid) {
@@ -220,7 +281,10 @@ const envoyer = (prep) => fileEnvoi.envoyerElement(prep);
 /** Défait une capture. `direIci(texte, genre)` : la ligne de la feuille (sinon un bandeau). */
 async function defaire(prep, ledgerId, direIci, requetes = null) {
   try {
-    if (ledgerId) await api("/api/motion/undo", { methode: "POST", corps: { id: ledgerId } });
+    if (ledgerId) {
+      const cheminUndo = prep?.genreEffectif === "rdv" ? "/api/google/undo" : "/api/motion/undo";
+      await api(cheminUndo, { methode: "POST", corps: { id: ledgerId } });
+    }
     else for (const r of [].concat(requetes || prep.defaire || [])) await api(r.chemin, { methode: r.methode });
     if (direIci) direIci("Annulé : rien n'a été gardé.", "info");
     else dire("Annulé : rien n'a été gardé.", { genre: "succes" });
@@ -532,15 +596,38 @@ export function formulaireNoter({ texte = "", id: idImpose, compact = false, sur
     const candidats = R.candidatsParent(connu);
     const nomParent = idParent ? candidats.find((x) => x.id === idParent)?.nom || p?.parent || null : null;
     const etiquette = a.genre === "rappel" ? etiquettePour(brut, connu.etiquettes || []) : null;
-    const opts = { carnet: carnetPret(a.genre), dossiers: projetPret(), micro: dictee.disponible() && connu.transcription !== false };
+    const opts = {
+      carnet: carnetPret(a.genre),
+      dossiers: projetPret(),
+      micro: dictee.disponible() && connu.transcription !== false,
+      sourceTaches: connu.sourceTaches,
+      agenda: connu.agenda === true,
+      sourceAgenda: connu.sourceAgenda,
+    };
+    const rdvAgenda = estCaptureRdvAgenda(a, brut, { agenda: connu.agenda === true });
     micro.hidden = !microVisible();
-    const pret = prete(a, brut, opts);
+    const pret = rdvAgenda ? true : prete(a, brut, opts);
     // Pendant une dictée, le texte n'est pas fini : rien ne part.
     envoyerBtn.disabled = !pret || etatDictee !== "repos";
     const lib = envoyerBtn.querySelector(".lib");
-    if (lib) lib.textContent = ACTIONS[a.genre] || "Envoyer";
+    if (lib) lib.textContent = libelleActionNoter(a.genre, { sourceTaches: connu.sourceTaches, rdvAgenda });
     vider(vueApercu);
-    ajouterA(vueApercu, h("p", { class: `noter-phrase${brut.trim() ? "" : " vide"}` }, icone(ICONES[a.genre] || "plus"), h("span", null, phraseApercu(a, brut, { ...opts, nomListe: cible?.nom || null, nomParent }))));
+    const badgeAuto = badgeAutomatiqueNoter(brut, a);
+    ajouterA(vueApercu, h("div", { class: "spotlight-entete" },
+      h("span", { class: "badge-genre-auto" }, icone(badgeAuto.icone), badgeAuto.libelle),
+      rdvAgenda
+        ? bouton("Simple rappel", {
+          classe: "texte petit",
+          icone: "cloche",
+          titre: "En faire un simple rappel au lieu d'un rendez-vous d'agenda",
+          onclick: () => {
+            genreChoisi = "rappel";
+            dessiner();
+            zone.focus();
+          },
+        })
+        : null));
+    ajouterA(vueApercu, h("p", { class: `noter-phrase${brut.trim() ? "" : " vide"}` }, icone(rdvAgenda ? "horloge" : (ICONES[a.genre] || "plus")), h("span", null, phraseApercu(a, brut, { ...opts, nomListe: cible?.nom || null, nomParent }))));
     if (!brut.trim()) return;
     // La tour ne répond pas : dit avant d'envoyer (le bandeau réseau est derrière la feuille).
     if (a.genre !== "question" && !tourJoignable()) {
@@ -553,16 +640,19 @@ export function formulaireNoter({ texte = "", id: idImpose, compact = false, sur
       ajouterA(vueApercu, plusieurs);
     }
     ajouterA(vueApercu, h("div", { class: "genres", role: "radiogroup", "aria-label": "Genre" },
-      GENRES.map((g) => h("button", {
-        type: "button", class: "puce", role: "radio", "aria-checked": String(a.genre === g), "aria-pressed": String(a.genre === g),
-        title: a.genre === g ? (a.devine ? "Deviné par Rémy : clique sur un autre genre pour corriger" : "Choisi par toi : reclique pour revenir au genre deviné") : null,
-        onclick: () => {
-          // Recliquer le genre choisi revient au genre deviné.
-          genreChoisi = genreChoisi === g ? null : g;
-          dessiner();
-          zone.focus();
-        },
-      }, icone(ICONES[g]), h("span", null, LIBELLES[g])))));
+      GENRES.map((g) => {
+        const estActif = rdvAgenda ? false : a.genre === g;
+        return h("button", {
+          type: "button", class: "puce", role: "radio", "aria-checked": String(estActif), "aria-pressed": String(estActif),
+          title: estActif ? (a.devine ? "Deviné par Rémy : clique sur un autre genre pour corriger" : "Choisi par toi : reclique pour revenir au genre deviné") : null,
+          onclick: () => {
+            // Recliquer le genre choisi revient au genre deviné.
+            genreChoisi = genreChoisi === g ? null : g;
+            dessiner();
+            zone.focus();
+          },
+        }, icone(ICONES[g]), h("span", null, LIBELLES[g]));
+      })));
     if (a.genre === "liste" && carnetPret("liste") && (connu.listes || []).length) {
       ajouterA(vueApercu, h("div", { class: "noter-puces", role: "group", "aria-label": "Dans quelle liste" },
         connu.listes.map((l) => puce(l.nom, cible?.id === l.id, puis(zone, () => {
@@ -663,7 +753,7 @@ export function formulaireNoter({ texte = "", id: idImpose, compact = false, sur
         champ.addEventListener("keydown", (ev) => {
           if (ev.key === "Enter") ev.preventDefault();
         });
-        const corps = [champ, h("p", { class: "noter-recap-ou" }, icone(ICONES_NATURE[e.nature] || "chevron"), h("span", null, R.destination(e, { agenda: connu.agenda === true })))];
+        const corps = [champ, h("p", { class: "noter-recap-ou" }, icone(ICONES_NATURE[e.nature] || "chevron"), h("span", null, R.destination(e, { agenda: connu.agenda === true, sourceTaches: connu.sourceTaches })))];
         if (!R.pret(e)) {
           const precision = [h("p", { class: "noter-question" }, e.question || "À préciser")];
           if (e.nature === "rendez-vous") {
@@ -718,7 +808,7 @@ export function formulaireNoter({ texte = "", id: idImpose, compact = false, sur
         connu.listes ||= [];
         connu.dossiers ||= [];
         connu.projets ||= [];
-        bilan = await R.ranger(choisis, { appel: (chemin, o) => api(chemin, o), connu, agenda: connu.agenda === true, graine, nouvelId });
+        bilan = await R.ranger(choisis, { appel: (chemin, o) => api(chemin, o), connu, agenda: connu.agenda === true, sourceTaches: connu.sourceTaches, graine, nouvelId });
       } finally {
         finAttente();
         envoi = false;
@@ -773,9 +863,10 @@ export function formulaireNoter({ texte = "", id: idImpose, compact = false, sur
     if (!brut) return zone.focus();
     if (etatDictee !== "repos") return;
     const a = apercu(brut, { parDefaut: defautGenre(), genre: genreChoisi, parents: parents() });
-    if (!prete(a, brut, { carnet: carnetPret(a.genre), dossiers: projetPret() })) {
+    const rdvAgenda = estCaptureRdvAgenda(a, brut, { agenda: connu.agenda === true });
+    if (!rdvAgenda && !prete(a, brut, { carnet: carnetPret(a.genre), dossiers: projetPret() })) {
       if (a.genre === "retenir" && !longueurOk(brut)) annoncer(`Trop court pour Retenir (${MINIMUM_RETENIR} caractères au moins) : choisis Idée ou Tâche.`, { genre: "erreur" });
-      else annoncer(phraseApercu(a, brut, { carnet: carnetPret(a.genre), dossiers: projetPret() }), { genre: "info" });
+      else annoncer(phraseApercu(a, brut, { carnet: carnetPret(a.genre), dossiers: projetPret(), sourceTaches: connu.sourceTaches, agenda: connu.agenda === true, sourceAgenda: connu.sourceAgenda }), { genre: "info" });
       return;
     }
     if (a.genre === "question") {
@@ -815,7 +906,7 @@ export function formulaireNoter({ texte = "", id: idImpose, compact = false, sur
     // refus remet le texte dans le champ s'il est resté vide.
     const idEnvoi = id;
     id = nouvelId();
-    const prep = preparer(a, brut, idEnvoi, { liste, etiquettes: etiquette ? [etiquette.id] : [], parent });
+    const prep = preparer(a, brut, idEnvoi, { liste, etiquettes: etiquette ? [etiquette.id] : [], parent, rdvAgenda });
     const avant = { genreChoisi, etiquetteRetiree, parentChoisi };
     zone.value = "";
     genreChoisi = null;
@@ -837,26 +928,26 @@ export function formulaireNoter({ texte = "", id: idImpose, compact = false, sur
       return true;
     };
     const ouEst = (revenu) => (revenu ? "Ton texte est revenu dans le champ." : `Ton texte : « ${court(brut)} ».`);
+    const nomMoteur = connu.sourceTaches === "remy" ? "Rémy" : "Motion";
     try {
       const r = await envoyer(prep);
-      // Déjà dans Motion n'est pas un échec : rien à défaire, la feuille suit son cours.
-      if (a.genre === "tache" && R.toutDejaLa(r)) {
-        annoncer(`Déjà dans Motion : « ${court(prep.titre)} ».`, { genre: "info" });
-        surEnvoye?.(a.genre);
+      if ((a.genre === "tache" || prep.genreEffectif === "rdv") && R.toutDejaLa(r)) {
+        annoncer(prep.genreEffectif === "rdv" ? `Déjà dans ton agenda : « ${court(prep.titre)} ».` : `Déjà dans ${nomMoteur} : « ${court(prep.titre)} ».`, { genre: "info" });
+        surEnvoye?.(prep.genreEffectif || a.genre);
         return;
       }
       if (r && r.ok === false && Array.isArray(r.results)) {
         const res = r.results.find((x) => !x.ok);
         if (res?.nature === "passager" || /quota|indisponible|429/i.test(res?.erreur || "")) throw Object.assign(new Error(res.erreur), { nature: "serveur", statut: 429 });
-        annoncer(`Motion a refusé : ${res?.erreur || "raison inconnue"}. ${ouEst(rendre())}`, { genre: "erreur" });
+        annoncer(`${prep.genreEffectif === "rdv" ? "L'agenda" : nomMoteur} a refusé : ${res?.erreur || "raison inconnue"}. ${ouEst(rendre())}`, { genre: "erreur" });
         return;
       }
-      const { phrase, prefixe = true, action = "defaire" } = phraseFaite(a, prep, r);
+      const { phrase, prefixe = true, action = "defaire" } = phraseFaite(a, prep, r, { sourceTaches: connu.sourceTaches, sourceAgenda: connu.sourceAgenda });
       const defaireIci = action === "defaire" && (prep.defaire || r?.ledgerId)
         ? { libelle: "Annuler", faire: () => defaire(prep, r?.ledgerId, ici) }
         : action?.requetes ? { libelle: "Annuler", faire: () => defaire(prep, null, ici, action.requetes) } : null;
       annoncer(ici && prefixe ? `Noté : ${phrase}` : phrase, { genre: action === null && /^Déjà/.test(phrase) ? "info" : "succes", action: defaireIci });
-      surEnvoye?.(a.genre);
+      surEnvoye?.(prep.genreEffectif || a.genre);
     } catch (err) {
       // Pas de réponse nette, ou une tour momentanément indisponible (502,
       // 503, 429…), ou plus de session : la capture attend ici, avec son
@@ -954,11 +1045,23 @@ function suivreAttente(ligne) {
 }
 
 /** Ce que dit « Noter » une fois la capture partie (CaptureView, EnvoiCaptures). */
-function phraseFaite(a, prep, r) {
+function phraseFaite(a, prep, r, { sourceTaches = "motion", sourceAgenda = "google" } = {}) {
+  if (prep.genreEffectif === "rdv") {
+    const cible = sourceAgenda === "remy" ? "l'agenda de Rémy" : "l'agenda";
+    return { phrase: `Rendez-vous ajouté à ${cible} : « ${court(prep.titre)} »${a.date ? `, ${R.quandRappel(a.date.quand.getTime())}` : ""}.`, prefixe: false };
+  }
+  const moteur = sourceTaches === "remy" ? "Rémy" : "Motion";
   switch (a.genre) {
-    case "tache": return { phrase: a.date ? `Ajoutée à Motion : « ${court(prep.titre)} », ${decrireDate(a)}.` : `Ajoutée à Motion : « ${court(prep.titre)} ». Il lui trouve un créneau.` };
-    case "idee": return { phrase: "Gardée dans « Idées » (Projets) : rien n'est planifié." };
+    case "tache": return { phrase: a.date ? `Ajoutée à ${moteur} : « ${court(prep.titre)} », ${decrireDate(a)}.` : `Ajoutée à ${moteur} : « ${court(prep.titre)} ». Il lui trouve un créneau.` };
+    case "idee": return { phrase: sait("incubateur-v1") ? "Déposée dans l'Incubateur : rien n'est planifié." : "Gardée dans « Idées » (Projets) : rien n'est planifié." };
     case "liste": {
+      if (prep.estArticlesV2) {
+        const ajoutes = (r?.ajoutes || r?.articles || []);
+        const dejaLa = (r?.dejaLa || []).map((x) => x.texte);
+        const phrase = R.phraseListe(prep.nomListe, ajoutes.map((x) => x.texte), dejaLa);
+        if (!ajoutes.length) return { phrase, prefixe: false, action: null };
+        return { phrase, action: { requetes: prep.defaireElements(ajoutes.map((x) => x.id).filter(Boolean)) } };
+      }
       // Ce qui était déjà dans la liste n'est pas « ajouté » ; Annuler ne retire que les nouveaux.
       const deja = new Set((r?.dejaLa || []).map((x) => x.id));
       const nouveaux = prep.elements.filter((e) => !deja.has(e.id));
@@ -1018,8 +1121,28 @@ export function sessionPerdue() {
   if (avisSession) avisSession.hidden = false;
 }
 
-/** La petite fenêtre « Noter » de l'app Windows (`?fenetre=noter`). */
+/** Badge automatique en temps réel affiché dans Spotlight Noter. */
+export function badgeAutomatiqueNoter(brut, a) {
+  const propre = String(brut || "").trim();
+  if (!propre) return { id: "pret", libelle: "Capture rapide", icone: "eclair", estRdv: false };
+  if (/^(rdv\b|rendez-vous\b|réunion\b|reunion\b|déjeuner avec\b|diner avec\b|dîner avec\b|dentiste\b|médecin\b)/i.test(propre)) {
+    return { id: "rdv", libelle: "RDV · Agenda", icone: "horloge", estRdv: true };
+  }
+  switch (a?.genre) {
+    case "liste": return { id: "liste", libelle: "Course · Liste", icone: "chariot", estRdv: false };
+    case "tache": return { id: "tache", libelle: "Tâche · Planning", icone: "coche", estRdv: false };
+    case "idee": return { id: "idee", libelle: "Idée · Incubateur", icone: "incubateur", estRdv: false };
+    case "rappel": return { id: "rappel", libelle: "Rappel daté", icone: "cloche", estRdv: false };
+    case "retenir": return { id: "retenir", libelle: "Retenir · Mémoire", icone: "ampoule", estRdv: false };
+    case "question": return { id: "question", libelle: "Question · Rémy", icone: "remy", estRdv: false };
+    case "projet": return { id: "projet", libelle: "Projet · Dossier", icone: "dossier", estRdv: false };
+    default: return { id: "note", libelle: "Note", icone: "plus", estRdv: false };
+  }
+}
+
+/** La petite fenêtre Spotlight « Noter » de l'app Windows (`?fenetre=noter`, Ctrl+Alt+Espace). */
 export async function monterFenetre(racine, { contexte, sansSession = false }) {
+  document.body.classList.add("mode-noter");
   racine.className = "";
   racine.removeAttribute("aria-busy");
   let dernierEnvoye = false;
@@ -1036,8 +1159,10 @@ export async function monterFenetre(racine, { contexte, sansSession = false }) {
     },
   });
   vider(racine, h("div", { class: "fenetre-noter" },
-    h("div", { class: "tete-noter" }, h("span", { class: "marque-r", "aria-hidden": "true", style: { width: "26px", height: "26px", fontSize: "15px", borderRadius: "8px" } }, "R"), h("h1", null, "Noter"),
-      h("span", { class: "aide" }, kbd("Entrée"), " envoie · ", kbd("Échap"), " ferme")),
+    h("div", { class: "tete-noter" },
+      h("span", { class: "marque-r", "aria-hidden": "true", style: { width: "28px", height: "28px", fontSize: "15px", borderRadius: "9px" } }, "R"),
+      h("h1", null, "Noter"),
+      h("span", { class: "aide" }, kbd("Entrée"), " ranger · ", kbd("Échap"), " fermer")),
     avisSession, form));
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")) {

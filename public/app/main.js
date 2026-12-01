@@ -3,7 +3,7 @@
 // bandeau « tour injoignable », pont vers l'app Windows, file d'envoi, signe
 // de vie au premier plan, nouveautés au lancement, compteurs d'usage.
 import { api, evenements, chargerVersion, versionTour, sait, sonder, tourJoignable } from "./api.js";
-import { h, vider, icone, bouton, dire, feuille, fermerFeuilles, kbd, ctrl, squelette, appliquerTheme, themeChoisi, occupe } from "./ui.js";
+import { h, vider, icone, bouton, dire, feuille, fermerFeuilles, fermerFeuillesNavigation, kbd, ctrl, squelette, appliquerTheme, themeChoisi, occupe, annulerDerniereAction, avecTransitionVue } from "./ui.js";
 import * as bureau from "./bureau.js";
 import * as fileEnvoi from "./file-envoi.js";
 import { suivreFileCochees } from "./vues/gerer.js";
@@ -19,6 +19,7 @@ export const modeNoter = params.get("fenetre") === "noter";
 // --- Les vues ---
 export const VUES = [
   { id: "aujourdhui", titre: "Aujourd'hui", icone: "aujourdhui", charger: () => import("./vues/aujourdhui.js") },
+  { id: "plan", titre: "Studio", icone: "studio", charger: () => import("./vues/studio.js") },
   { id: "remy", titre: "Rémy", icone: "remy", charger: () => import("./vues/remy.js"), plein: true },
   { id: "projets", titre: "Projets", icone: "projets", charger: () => import("./vues/projets.js") },
   { id: "conversations", titre: "Conversations", icone: "conversations", charger: () => import("./vues/conversations-externes.js"), si: () => sait("conversations-externes-v1") },
@@ -68,9 +69,12 @@ async function afficher() {
     }, (err) => console.error(err));
     return;
   }
-  vueCourante?.module?.demonter?.();
+  if (vueCourante) {
+    fermerFeuillesNavigation();
+    vueCourante.module?.demonter?.();
+  }
   // Ce que tu utilises vraiment : une vue ouverte (sans rien de ce qu'elle montre).
-  if (["aujourdhui", "remy", "projets"].includes(def.id)) usage.noter(def.id);
+  if (["aujourdhui", "plan", "remy", "projets"].includes(def.id)) usage.noter(def.id);
   const el = h("main", { class: def.plein ? "zone-pleine" : "ecran", id: "contenu-principal", tabindex: "-1" });
   vider(zoneVue, el);
   if (!def.plein) el.append(h("div", { class: "carte" }, squelette([0.4, 0.9, 0.7, 0.8], true)));
@@ -88,9 +92,11 @@ async function afficher() {
   }
   if (vueCourante?.cle !== cle) return;
   vueCourante.module = module;
-  vider(el);
   try {
-    await module.monter(el, args, contexte);
+    await avecTransitionVue(async () => {
+      vider(el);
+      await module.monter(el, args, contexte);
+    });
   } catch (err) {
     console.error(err);
     if (vueCourante?.cle === cle) dire(`Cette vue a rencontré une erreur : ${err.message}`, { genre: "erreur", action: { libelle: "Recharger", faire: () => location.reload() } });
@@ -125,7 +131,7 @@ function construire() {
       h("button", { class: "etat-tour", id: "etat-tour", type: "button", title: "Envoi en attente", "aria-label": libelleEtatTour("Tour en ligne"), onclick: () => aller("reglages/file") },
         h("span", { class: "point" }), h("span", { class: "lib", id: "etat-tour-texte" }, "Tour en ligne"))));
   const onglets = h("nav", { class: "onglets", "aria-label": "Onglets" },
-    ["aujourdhui", "remy", "+", "projets", "reglages"].map((id) => {
+    ["aujourdhui", "plan", "+", "remy", "projets", "reglages"].map((id) => {
       if (id === "+") return h("button", { class: "onglet plus", type: "button", "aria-label": "Noter", onclick: () => ouvrirNoter() }, h("span", { class: "rond" }, icone("plus")));
       const v = VUES.find((x) => x.id === id);
       return h("a", { class: "onglet", href: `#/${v.id}`, dataset: { vue: v.id } }, icone(v.icone), h("span", null, v.titre));
@@ -226,15 +232,18 @@ function aideRaccourcis() {
   feuille({
     titre: "Raccourcis clavier",
     contenu: h("dl", { class: "raccourcis" },
+      ligne("Palette de commandes universelle", ctrl, "K"),
+      ligne("Annuler la dernière action", ctrl, "Z"),
       ligne("Noter quelque chose", "N"),
+      ligne("Studio Planification (Jour / 3j / Semaine)", "P"),
+      ligne("Premier domino (5 min) / Mode Focus", "F"),
       ligne("Prochaines heures (ouvrir, fermer)", "H"),
       ligne("Chercher dans la vue", "/"),
-      ligne("Palette de commandes", ctrl, "K"),
       ...vuesVisibles().map((v, i) => ligne(v.titre, ctrl, String(i + 1))),
       ligne("Envoyer (Rémy, Noter)", "Entrée"),
       ligne("Aller à la ligne", "Maj", "Entrée"),
       ligne("Gestes d'une ligne (clic droit)", "Maj", "F10"),
-      ligne("Jour d'à côté (À l'échelle)", "←", "→"),
+      ligne("Jour ou période d'à côté", "←", "→"),
       ligne("Fermer une fenêtre", "Échap"),
       ligne("Cette aide", "?")),
   });
@@ -250,7 +259,14 @@ function clavier(e) {
     ouvrirPalette();
     return;
   }
-  if ((mod || e.altKey) && !e.shiftKey && /^[1-5]$/.test(e.key)) {
+  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z" && !dansUnChamp(document.activeElement)) {
+    e.preventDefault();
+    annulerDerniereAction().then((fait) => {
+      if (!fait) dire("Aucune action récente à annuler ici.", { action: sait("historique-v1") || sait("historique-v2") ? { libelle: "Historique", faire: () => aller("projets/historique") } : null });
+    });
+    return;
+  }
+  if ((mod || e.altKey) && !e.shiftKey && /^[1-6]$/.test(e.key)) {
     const v = vuesVisibles()[Number(e.key) - 1];
     if (v) {
       e.preventDefault();
@@ -264,6 +280,12 @@ function clavier(e) {
   if (e.key === "n" || e.key === "N") {
     e.preventDefault();
     ouvrirNoter();
+  } else if ((e.key === "p" || e.key === "P") && !modeNoter && sessionOuverte) {
+    e.preventDefault();
+    aller("plan");
+  } else if ((e.key === "f" || e.key === "F") && !modeNoter && sessionOuverte) {
+    e.preventDefault();
+    import("./vues/focus.js").then((m) => m.lancerFocusRapide({ contexte, vueCourante: () => vueCourante })).catch(() => {});
   } else if ((e.key === "h" || e.key === "H") && !modeNoter && sessionOuverte) {
     // Prochaines heures : la feuille se referme elle-même sur H (une feuille ouverte bloque ce raccourci-ci).
     e.preventDefault();
@@ -312,8 +334,17 @@ async function demarrerSession() {
   import(MODULE_NON_LUS).then((m) => m.demarrer?.(contexte)).catch(() => {});
   signeDeVie();
   // Les nouveautés d'une mise à jour, une fois, après le chargement (jamais
-  // par-dessus une feuille ni pendant une saisie).
-  setTimeout(() => import("./nouveautes.js").then((m) => m.auLancement({ sait })).catch((err) => console.warn("Nouveautés :", err)), 1200);
+  // par-dessus une feuille, ni pendant une saisie, ni si l'utilisateur a déjà interagi ou changé d'onglet).
+  const routeInitiale = location.hash;
+  let dejaInteragi = false;
+  const noterInteraction = () => { dejaInteragi = true; };
+  window.addEventListener("pointerdown", noterInteraction, { once: true, capture: true, passive: true });
+  window.addEventListener("keydown", noterInteraction, { once: true, capture: true, passive: true });
+  window.addEventListener("hashchange", noterInteraction, { once: true, passive: true });
+  setTimeout(() => {
+    if (dejaInteragi || location.hash !== routeInitiale) return;
+    import("./nouveautes.js").then((m) => m.auLancement({ sait, dejaInteragi: () => dejaInteragi, routeInitiale })).catch((err) => console.warn("Nouveautés :", err));
+  }, 600);
 }
 
 async function ecranConnexion({ sessionExpiree = false } = {}) {
@@ -368,7 +399,10 @@ function lancer() {
     // Une feuille restée ouverte (Gérer, la palette…) couvrirait l'écran de
     // connexion et rendrait son champ inerte : chaque clic y referait un 401 muet.
     fermerFeuilles();
-    vueCourante?.module?.demonter?.();
+    if (vueCourante) {
+    fermerFeuillesNavigation();
+    vueCourante.module?.demonter?.();
+  }
     vueCourante = null;
     ecranConnexion({ sessionExpiree: true });
   });
