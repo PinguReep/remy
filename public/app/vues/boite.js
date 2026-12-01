@@ -30,7 +30,7 @@ const lu = { rituel: null, luA: null, essaiA: -Infinity, erreur: null, chargemen
 const surcharges = new Map(); // id du sujet → { etat, a } (a : quand la tour l'a pris), jusqu'au tableau qui le relit
 const enVol = new Set(); // sujets dont l'écriture est en route
 // `range` : le bilan rangé, gardé ici aussi (le stockage local peut refuser l'écriture).
-const bilan = { jour: null, poussees: new Set(), pousse: false, envoi: false, brouillon: "", range: null };
+const bilan = { jour: null, poussees: new Set(), pousse: false, envoi: false, brouillon: "", energie: null, motivation: null, avancement: null, range: null };
 
 // Session perdue : main.js ferme toutes les feuilles (fermerFeuilles, ui.js)
 // avant de montrer l'écran de connexion.
@@ -414,10 +414,12 @@ export function creerBoite(ctx, { relire } = {}) {
       icone(n ? "plateauPlein" : "plateau"),
       h("span", { class: "boite-ligne-sujets-texte" }, h("strong", null, "Sujets de la nuit"), ` · ${etatSujets}`),
       avecCle(bouton("Voir", { classe: "papier petit", etiquette: avecRituel ? "Voir le briefing et les sujets de la nuit" : "Voir les sujets de la nuit", onclick: () => ouvrir("boite") }), "voir")));
-    if (avecRituel) corps.push(h("div", { class: "boite-organiser-court" }, boutonOrganiser("texte")));
+    if (avecRituel) corps.push(h("div", { class: "boite-organiser-court rangee", style: { flexWrap: "wrap", gap: "8px" } },
+      boutonOrganiser("texte"),
+      bouton("Studio du jour", { classe: "texte petit", icone: "studio", onclick: () => ctx.aller("plan/jour") })));
     // Une tour sans rituel-v1 n'a pas de briefing : seulement les sujets de la nuit.
     const nom = avecRituel ? "Briefing du matin" : "À voir avec Rémy";
-    const titre = h("h2", { class: "titre-section" }, nom, n ? h("span", { class: "compte" }, String(n)) : null);
+    const titre = h("h2", { class: "titre-section" }, nom, avecRituel ? h("span", { class: "puce", style: { marginLeft: "6px" } }, "≤ 5 min") : null, n ? h("span", { class: "compte" }, String(n)) : null);
     // Le matin, ouvert ; l'après-midi et le soir, replié (un clic l'ouvre).
     if (!replie) return h("section", { class: "carte boite-briefing", "aria-label": nom }, titre, corps);
     const det = h("details", { class: "carte briefing-replie boite-briefing", "aria-label": nom, open: replieOuvert },
@@ -455,14 +457,50 @@ export function creerBoite(ctx, { relire } = {}) {
         pousser ? h("div", { class: "boite-pousser" }, pousser, h("p", { class: "aide" }, "Une seule écriture dans Motion, même heure demain. Annulable depuis le bandeau ou l'",
           historiqueConnu() ? h("a", { href: "#/projets/historique", onclick: () => ouverte?.f.fermer() }, "Historique") : "Historique", ".")) : null);
     }
+    const jaugeDix = (cle, libelle) => {
+      const valActuelle = bilan[cle];
+      return h("div", { class: "jauge-ligne" },
+        h("div", { class: "jauge-ligne-tete" },
+          h("span", null, libelle),
+          h("span", { class: "val" }, valActuelle != null ? `${valActuelle} / 10` : "Optionnel")),
+        h("div", { class: "pas-dix", role: "group", "aria-label": libelle },
+          [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => h("button", {
+            type: "button",
+            disabled: range,
+            "aria-pressed": String(valActuelle === n),
+            class: valActuelle != null && n < valActuelle ? "rempli" : "",
+            dataset: { cle: `${cle}:${n}` },
+            onclick: () => {
+              bilan[cle] = valActuelle === n ? null : n;
+              dessinerCarte();
+            },
+          }, String(n)))));
+    };
+    const choixAvancement = h("div", { class: "jauge-ligne" },
+      h("div", { class: "jauge-ligne-tete" }, h("span", null, "Sentiment d'avancer"), h("span", { class: "val" }, bilan.avancement ? ({ vrai_pas: "Vrai pas en avant", hache: "Journée hachée", sur_place: "Sur place" }[bilan.avancement] || "") : "Optionnel")),
+      h("div", { class: "rangee", style: { flexWrap: "wrap", gap: "6px" } },
+        [["vrai_pas", "Vrai pas en avant"], ["hache", "Journée hachée"], ["sur_place", "Sur place"]].map(([idAv, libAv]) =>
+          bouton(libAv, {
+            classe: `${bilan.avancement === idAv ? "plein" : "papier"} petit`,
+            onclick: () => {
+              if (range) return;
+              bilan.avancement = bilan.avancement === idAv ? null : idAv;
+              dessinerCarte();
+            },
+          }))));
+
     const ranger = avecCle(bouton(range ? "Rangé pour la nuit" : bilan.envoi ? "Envoi…" : "Ranger pour la nuit", { classe: "papier", icone: range ? "coche" : "lune" }), "ranger");
     ranger.disabled = range || bilan.envoi;
     ranger.addEventListener("click", () => rangerBilan(jour));
     champ.disabled = range;
     ajouterA(section, h("hr", { class: "separateur" }),
+      h("div", { class: "jauges-bilan" },
+        jaugeDix("energie", "Énergie ce soir"),
+        jaugeDix("motivation", "Motivation & clarté"),
+        choixAvancement),
       h("label", { class: "etiquette-champ", for: champ.id }, "Comment ça s'est passé ?"), champ,
       h("div", { class: "rangee", style: { marginTop: "10px" } }, ranger),
-      h("p", { class: "aide", style: { marginTop: "6px" } }, "Rangé sur ta tour avec les faits du jour ; Rémy le relira cette nuit. Sans ligne, les faits suffisent."));
+      h("p", { class: "aide", style: { marginTop: "6px" } }, "Rangé sur ta tour avec ton niveau d'énergie et les faits du jour ; Rémy adapte son conseil du lendemain."));
     return section;
   }
 
@@ -471,7 +509,11 @@ export function creerBoite(ctx, { relire } = {}) {
     bilan.envoi = true;
     dessinerCarte();
     try {
-      const r = await ecrire("/api/rituel/bilan", { ressenti: champ.value.trim() });
+      const corpsBilan = { ressenti: champ.value.trim() };
+      if (bilan.energie != null) corpsBilan.energie = bilan.energie;
+      if (bilan.motivation != null) corpsBilan.motivation = bilan.motivation;
+      if (bilan.avancement) corpsBilan.avancement = bilan.avancement;
+      const r = await ecrire("/api/rituel/bilan", corpsBilan);
       bilan.range = { jour, range: true };
       local.ecrire(CLE_BILAN, bilan.range);
       dire(r?.phrase || "Bilan rangé : Rémy le relira cette nuit.", { genre: "succes" });

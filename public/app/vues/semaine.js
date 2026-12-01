@@ -127,7 +127,9 @@ export function creerSemaine(ctx, { journee, gestes } = {}) {
   function dessinerCarte() {
     if (!disponible()) return vider(carte);
     const tete = h("h2", { class: "titre-section" }, "Demain et 7 jours",
-      h("span", { class: "fin" }, bouton("À l'échelle", { classe: "texte petit", icone: "frise", etiquette: "À l'échelle : aujourd'hui, demain et les 7 jours", onclick: () => ouvrir("7jours") })));
+      h("span", { class: "fin rangee", style: { gap: "6px" } },
+        bouton("Studio", { classe: "texte petit", icone: "studio", etiquette: "Ouvrir le Studio Planification interactif", onclick: () => ctx.aller("plan") }),
+        bouton("À l'échelle", { classe: "texte petit", icone: "frise", etiquette: "À l'échelle : aujourd'hui, demain et les 7 jours", onclick: () => ouvrir("7jours") })));
     // Le planning de Rémy à côté de celui de Motion (planning-remy-v1) : une feuille, calculée à l'ouverture.
     const porte = sait("planning-remy-v1")
       ? h("button", { type: "button", class: "semaine-porte-remy", onclick: () => import("./planning-remy.js").then((m) => m.ouvrir({ contexte: ctx })) },

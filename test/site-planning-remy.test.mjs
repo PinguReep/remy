@@ -101,7 +101,7 @@ test("les portes d'entrée : la carte des 7 jours, Ctrl+K, les Réglages, la nou
   const N = await import("../public/app/nouveautes.js");
   const e = N.CATALOGUE.find((x) => x.id === "planning-remy");
   assert.equal(e.capacite, "planning-remy-v1");
-  assert.equal(e.serie, Math.max(...N.CATALOGUE.map((x) => x.serie)), "la dernière série");
+  assert.equal(e.serie, 10, "série 10");
   assert.ok(e.pages.length >= 1 && e.pages.length <= 3);
   const sw = fs.readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
   assert.match(sw, /"\/app\/analyse\/planning-remy\.js", "\/app\/vues\/planning-remy\.js"/);

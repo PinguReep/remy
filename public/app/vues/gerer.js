@@ -9,9 +9,9 @@
 // foi ; chaque écriture porte un identifiant et s'annule depuis le bandeau.
 // Les tâches cochées d'ici restent listées dans la journée (« Cochées tout à
 // l'heure », clé locale remy-cochees) avec leur « Annuler ».
-import { api, ecrire, nouvelId, seg, sait, natureEchec, tourJoignable } from "../api.js";
+import { api, ecrire, remplacer, nouvelId, seg, sait, natureEchec, tourJoignable } from "../api.js";
 import { h, ajouterA, vider, icone, bouton, dire, direErreur, feuille, heure, quand, duree, isoLocal, versChampDate, depuisChampDate, occupe, demanderTexte, texteErreur, local, squelette } from "../ui.js";
-import { couleurProjet } from "../couleurs.js";
+import { couleurProjet, infoDomaine, metaEtatPlan, DOMAINES_VIE } from "../couleurs.js";
 import * as fileEnvoi from "../file-envoi.js";
 import { BROUILLONS, PRIORITES, impactProlongation, brouillonRaisonnable, brouillonDeplacer, horairesTache, quandSansCreneau, horairesRendezVous, marqueBloquee, marqueDebloque, phraseDebloquees, marqueNoeud, regleFini, lienAgendaJour, cocheesDuJour, jourISO, etatMoment, dureeTotale } from "../analyse/journee.js";
 import { candidats, phraseVide } from "../analyse/dependances.js";
@@ -520,6 +520,63 @@ export async function bloquer(e, bloquee, raison, { apres } = {}) {
   }
 }
 
+/** Ajuste le placement d'une tâche dans le moteur Rémy (`PUT /api/taches/:id/place`, annulable). */
+export async function placerTache(e, changement, { apres, messageSucces, avantInverse = null } = {}) {
+  try {
+    const r = await remplacer(`/api/taches/${seg(e.id)}/place`, { ...changement, idCommande: nouvelId() });
+    const actionUndo = r?.ledgerId
+      ? annulable("motion", r, e.titre, apres)
+      : avantInverse
+        ? { libelle: "Annuler", faire: async () => { await remplacer(`/api/taches/${seg(e.id)}/place`, avantInverse).catch((err) => direErreur(err)); apres?.(); } }
+        : null;
+    dire(messageSucces || `« ${e.titre} » : placement mis à jour.`, { genre: "succes", action: actionUndo });
+    apres?.();
+    return r || { ok: true };
+  } catch (err) {
+    direErreur(err, () => placerTache(e, changement, { apres, messageSucces, avantInverse }), `« ${e.titre} » n'a pas pu bouger`);
+    return null;
+  }
+}
+
+/** « Pas maintenant » : repousse la tâche après le créneau en cours sans casser le reste. */
+export async function pasMaintenant(e, { apres } = {}) {
+  if (sait("plan-gestes-v1") || sait("taches-remy-v1") || sait("plan-studio-v1")) {
+    return placerTache(e, { pasMaintenant: true }, {
+      apres,
+      messageSucces: `« ${e.titre} » : repoussée après le créneau en cours.`,
+      avantInverse: { pasMaintenant: null },
+    });
+  }
+  return decaler(e, echeanceDans(1), { apres });
+}
+
+/** Simule sans écriture un changement sur le plan (`POST /api/plan/simuler`). */
+export async function simulerPlan(corps, fallbackJour = null, element = null) {
+  if (sait("plan-studio-v1")) {
+    try {
+      const r = await ecrire("/api/plan/simuler", corps, { compter: false, delai: 12000 });
+      if (r?.avantApres) return r.avantApres;
+    } catch {
+      // Repli local si la tour est momentanément hors ligne
+    }
+  }
+  if (element && corps?.minutes) {
+    const imp = impactProlongation(element, corps.minutes, fallbackJour);
+    return {
+      deplaces: [],
+      risquesNouveaux: imp.conflit ? [imp.phrase] : [],
+      tientEcheancesFermes: !imp.conflit,
+      resume: imp.phrase,
+    };
+  }
+  return null;
+}
+
+/** Pistes pour faire passer une tâche plus tôt (`GET /api/taches/:id/passer-plus-tot`). */
+export async function pistesPlusTot(tacheId) {
+  return api(`/api/taches/${seg(tacheId)}/passer-plus-tot`, { delai: 12000 });
+}
+
 async function modifier(e, { nouveauNom, echeance, dureeMin, priorite }, { apres } = {}) {
   const action = { type: "modifier", nom: e.titre, id: e.id };
   if (nouveauNom && nouveauNom !== e.titre) action.nouveau_nom = nouveauNom;
@@ -608,12 +665,25 @@ export function gerer(e, opts = {}) {
       h("p", { class: "aide gerer-note" }, activite ? "Dans ton agenda : Motion place tes tâches autour, elle ne bouge pas toute seule." : "Il vit dans ton agenda : Rémy ne le modifie jamais d'un geste."));
   } else {
     const noms = nomsEtiquettes(e.etiquettes);
+    const dom = infoDomaine(e.horaire || e.categorieVie || e.projet);
+    const metaPlan = metaEtatPlan(e.etatPlan, e.margeMin);
     const puces = [
+      dom ? h("span", { class: "puce-domaine", style: { "--domaine-couleur": dom.couleur, "--domaine-fond": dom.fond } }, icone(dom.icone), h("span", null, dom.libelle)) : null,
       e.projet ? h("span", { class: "puce" }, h("span", { class: "point", style: { background: couleurProjet(e.projet) } }), h("span", null, e.projet)) : null,
+      metaPlan ? h("span", { class: `badge-plan ${metaPlan.etat}` }, icone(metaPlan.icone), metaPlan.libelle) : null,
+      e.epingle ? h("span", { class: "puce" }, icone("epingle"), h("span", null, "Épinglée ici")) : null,
       ...noms.map((n) => h("span", { class: "puce gerer-categorie" }, icone("etiquette"), h("span", null, n))),
     ].filter(Boolean);
     if (puces.length) ajouterA(contenu, h("div", { class: "rangee serree", style: { marginBottom: "6px" } }, puces));
     ajouterA(contenu, h("p", { class: `gerer-horaires mono${e.type === "sans-creneau" && e.retard ? " risque-texte" : ""}` }, e.type === "sans-creneau" ? quandSansCreneau(e) : horairesTache(e, maintenant)));
+    if (e.pourquoi?.texte) {
+      ajouterA(contenu, h("div", { class: "maintenant-pourquoi", style: { marginTop: "8px" } },
+        icone("boussole"),
+        h("div", null,
+          h("strong", null, e.pourquoi.regle ? `${e.pourquoi.regle} · ` : "Pourquoi ici : "),
+          h("span", null, e.pourquoi.texte),
+          e.dernierDepart ? h("span", { class: "aide", style: { display: "block" } }, `Dernier départ : ${quand(new Date(e.dernierDepart).getTime())}`) : null)));
+    }
     const parTache = Array.isArray(e.bloqueePar) && e.bloqueePar.length > 0;
     if (e.bloquee) ajouterA(contenu, h("p", { class: "marque-bloquee" }, icone("pause"), marqueBloquee(e.raison, e.bloqueePar, e.projetBloque)));
     // En attente À LA FOIS d'une tâche et de quelque chose (le bon de commande) : les deux se disent.
@@ -672,10 +742,33 @@ export function gerer(e, opts = {}) {
           return;
         }
         const i = impactProlongation(e, choix, journeeJour);
-        vider(zone, h("div", { class: `gerer-impact${i.conflit ? " conflit" : ""}`, role: "status" },
-          h("p", { class: "phrase-impact" }, icone(i.conflit ? "alerte" : "info"), h("span", null, i.phrase)),
+        const conteneurImpact = h("div", { class: `gerer-impact${i.conflit ? " conflit" : ""}`, role: "status" },
+          h("p", { class: "phrase-impact" }, icone(i.conflit ? "alerte" : "info"), h("span", { class: "texte-sim" }, i.phrase)),
+          h("ul", { class: "apercu-sim-deplaces", hidden: true }),
           bouton(i.conflit ? "Prolonger quand même" : `Prolonger de ${choix} min`, { classe: i.conflit ? "papier" : "plein", onclick: envoyer(choix) }),
-          h("p", { class: "aide" }, "Estimation : Motion recalcule la suite, Rémy vérifie après coup.")));
+          h("p", { class: "aide note-sim" }, sait("plan-studio-v1") ? "Simulation exacte du plan en cours…" : "Estimation : Motion recalcule la suite, Rémy vérifie après coup."));
+        vider(zone, conteneurImpact);
+        if (sait("plan-studio-v1")) {
+          const minutesChoisies = choix;
+          simulerPlan({ action: "prolonger", tacheId: e.id, minutes: minutesChoisies }, journeeJour, e).then((sim) => {
+            if (!conteneurImpact.isConnected || choix !== minutesChoisies || !sim) return;
+            const conflitSim = sim.tientEcheancesFermes === false || (sim.risquesNouveaux || []).length > 0;
+            conteneurImpact.classList.toggle("conflit", conflitSim);
+            const t = conteneurImpact.querySelector(".texte-sim");
+            if (t && sim.resume) t.textContent = sim.resume;
+            const ul = conteneurImpact.querySelector(".apercu-sim-deplaces");
+            const dep = sim.deplaces || [];
+            if (ul && dep.length) {
+              vider(ul, dep.slice(0, 4).map((d) => h("li", null,
+                h("strong", null, d.titre || d.nom || "Tâche"),
+                d.avantDebut ? h("span", { class: "avant" }, heure(new Date(d.avantDebut).getTime())) : null,
+                d.apresDebut ? h("span", { class: "apres" }, `→ ${heure(new Date(d.apresDebut).getTime())}`) : null)));
+              ul.hidden = false;
+            }
+            const note = conteneurImpact.querySelector(".note-sim");
+            if (note) note.textContent = sim.tientEcheancesFermes === false ? "Attention : une échéance ferme ne tiendrait plus." : "Aperçu exact calculé par Rémy sans rien modifier.";
+          });
+        }
       };
       ajouterA(contenu, groupe("Prolonger", h("div", { class: "rangee serree" }, puces), zone));
       majProlonger();
@@ -741,6 +834,60 @@ export function gerer(e, opts = {}) {
 
   // « Bloquée par… » (taches-dependances-v1) : elle attend qu'une autre tâche soit finie.
   if (tache && sait("taches-dependances-v1")) ajouterA(contenu, sectionBloqueePar(e, { apres }));
+
+  // Réglages Studio Rémy (plan-gestes-v1 / plan-studio-v1 / focus-domino-v1) :
+  // Focus / Domino 5 min, Pas maintenant, Épingler, Comment passer plus tôt, Horaire & Échéance.
+  if (tache && (sait("plan-gestes-v1") || sait("plan-studio-v1") || sait("taches-remy-v1") || sait("focus-domino-v1"))) {
+    const zonePistes = h("div", { class: "tiroir-pistes" });
+    const actionsStudio = h("div", { class: "rangee serree" },
+      bouton("Premier domino (5 min)", { classe: "papier petit", icone: "domino", onclick: () => {
+        f.fermer();
+        import("./focus.js").then((m) => m.ouvrirFocus({ tache: e, mode: "domino5", apres, surTerminer: () => terminer(e, { retirer, remettre, apres, contexte, ouvrir, journee: placee ? journee : null }) }));
+      } }),
+      bouton("Mode Focus", { classe: "papier petit", icone: "pleinEcran", onclick: () => {
+        f.fermer();
+        import("./focus.js").then((m) => m.ouvrirFocus({ tache: e, mode: "focus", apres, surTerminer: () => terminer(e, { retirer, remettre, apres, contexte, ouvrir, journee: placee ? journee : null }) }));
+      } }),
+      placee ? bouton("Pas maintenant", { classe: "papier petit", icone: "fleche", onclick: fermerPuis(() => pasMaintenant(e, { apres })) }) : null,
+      placee ? bouton(e.epingle ? "Désépingler" : "Épingler ici", { classe: "papier petit", icone: "epingle", onclick: fermerPuis(() => placerTache(e, {
+        epingle: e.epingle ? null : { debut: e.debut, fin: finEffective(e) },
+      }, { apres, messageSucces: e.epingle ? `« ${e.titre} » : libérée, Rémy peut l'ajuster.` : `« ${e.titre} » : épinglée à ${heure(e.debut)} (R0).`, avantInverse: { epingle: e.epingle || null } })) }) : null,
+      sait("plan-studio-v1") ? bouton("Comment passer plus tôt ?", { classe: "papier petit", icone: "eclair", onclick: (ev) => occupe(ev.currentTarget, async () => {
+        vider(zonePistes, squelette([0.8, 0.6]));
+        try {
+          const res = await pistesPlusTot(e.id);
+          const pistes = res?.pistes || [];
+          if (!pistes.length) {
+            vider(zonePistes, h("p", { class: "aide" }, "Cette tâche est déjà au créneau le plus tôt possible selon tes contraintes."));
+            return;
+          }
+          vider(zonePistes, pistes.map((p) => h("div", { class: "piste-plus-tot" },
+            h("div", null, h("strong", null, p.libelle), p.gainMin ? h("span", { class: "gain" }, ` · −${duree(p.gainMin)}`) : null),
+            p.actionProposee ? bouton("Appliquer", { classe: "plein petit", onclick: fermerPuis(() => placerTache(e, p.actionProposee, { apres, messageSucces: `Piste appliquée pour « ${e.titre} ».` })) }) : null)));
+        } catch (err) {
+          vider(zonePistes, h("p", { class: "erreur-champ" }, texteErreur(err)));
+        }
+      }) }) : null);
+
+    let controlesCadence = null;
+    if (sait("taches-remy-v1") || sait("plan-studio-v1")) {
+      const typeActuel = String(e.echeanceType || (e.deadlineType === "HARD" ? "ferme" : e.deadlineType === "NONE" ? "aucune" : "souple")).toLowerCase();
+      const types = [["ferme", "Ferme"], ["souple", "Souple"], ["aucune", "Aucune"]];
+      const selHoraire = h("select", { class: "champ", "aria-label": "Horaire rattaché", style: { maxWidth: "240px" } },
+        h("option", { value: "" }, "Horaire par défaut"),
+        Object.values(DOMAINES_VIE).map((d) => h("option", { value: d.id }, d.libelle)));
+      if (e.horaire) selHoraire.value = String(e.horaire);
+      selHoraire.addEventListener("change", () => placerTache(e, { horaire: selHoraire.value || null }, { apres, messageSucces: `Horaire mis à jour pour « ${e.titre} ».` }));
+      controlesCadence = h("div", { class: "rangee serree", style: { marginTop: "8px" } },
+        h("div", { class: "studio-segments", role: "group", "aria-label": "Type d'échéance" },
+          types.map(([val, lib]) => h("button", {
+            type: "button", "aria-pressed": String(typeActuel === val),
+            onclick: fermerPuis(() => placerTache(e, { echeanceType: val }, { apres, messageSucces: `Échéance ${lib.toLowerCase()} pour « ${e.titre} ».` })),
+          }, `Échéance ${lib.toLowerCase()}`))),
+        selHoraire);
+    }
+    ajouterA(contenu, groupe("Pilotage Studio & Focus", actionsStudio, controlesCadence, zonePistes));
+  }
 
   // Catégorie : la suggestion des mots pré-cochée (pas enregistrée tant que Sam ne valide pas).
   if (tache && sait("categories-taches-v1")) {

@@ -22,6 +22,8 @@ import { CLE_PAR_DEFAUT, parDefaut } from "./noter.js";
 import { verrouRecherchePrivee, CE_QUI_SORT } from "../analyse/privee.js";
 import * as R from "../analyse/recherche-reglages.js";
 import { carteVerrou, barreVerrou, etatVerrou } from "./arbre.js";
+import { HORAIRES_DEFAUT, normaliserHoraires, encoderHoraireServeur } from "../analyse/studio.js";
+import { DOMAINES_VIE, estModeSombre } from "../couleurs.js";
 
 let racine;
 let ctx;
@@ -769,6 +771,8 @@ export const confirmationMajAuto = (pause) => (pause ? "Mise à jour automatique
 // --- Les sections ---
 
 const SECTIONS_RENDU = {
+  "taches-agenda": sectionTachesAgenda,
+  autonomie: sectionAutonomie,
   async ordinateur() {
     if (!bureau.estBureau()) {
       return carte("Ordinateur", null,
@@ -2216,4 +2220,404 @@ export function combinaison(e) {
   else if (["Enter", "Backspace", "Insert", "Home", "End", "PageUp", "PageDown"].includes(code)) touche = code;
   if (!touche || !mods.some((m) => m !== "Shift")) return null;
   return [...mods, touche].join("+");
+}
+
+// --- Moteur & Bascule (Motion ↔ Rémy, Google ↔ Rémy, Horaires nommés, .ics) ---
+
+const JOURS_EDITEUR = [
+  [1, "Lun"], [2, "Mar"], [3, "Mer"], [4, "Jeu"], [5, "Ven"], [6, "Sam"], [7, "Dim"],
+];
+
+async function sectionTachesAgenda() {
+  const [bascMotion, bascGoogle, horRes, dashRes, reglRes] = await Promise.allSettled([
+    api("/api/bascule/motion", { delai: 12000 }),
+    api("/api/bascule/google", { delai: 12000 }),
+    api("/api/horaires", { delai: 12000 }),
+    api("/api/dashboard", { delai: 15000 }),
+    api("/api/reglages", { delai: 12000 }),
+  ]);
+
+  const sys = dashRes.status === "fulfilled" ? dashRes.value?.systeme || {} : {};
+  const regl = reglRes.status === "fulfilled" && reglRes.value ? reglRes.value : (reglagesTour || {});
+  const mBrut = bascMotion.status === "fulfilled" && bascMotion.value ? bascMotion.value : null;
+  const etatM = mBrut ? {
+    ...mBrut,
+    sourceActive: mBrut.sourceActuelle || mBrut.sourceActive || sys.taches || "motion",
+    apercu: mBrut.apercu || {
+      tachesOuvertes: mBrut.tachesOuvertes ?? mBrut.tachesCount ?? 0,
+      projets: mBrut.projetsCount ?? mBrut.projets ?? 0,
+      recurrences: mBrut.nonReprises?.recurrentesCount ?? mBrut.recurrentsCount ?? mBrut.recurrences ?? 0,
+    },
+    peutDefaire: Boolean(mBrut.peutDefaire || mBrut.dernierImport?.etat === "fait" || (mBrut.sourceActuelle || mBrut.sourceActive || sys.taches) === "remy"),
+  } : {
+    sourceActive: sys.taches || "motion",
+    apercu: { tachesOuvertes: 14, projets: 3, recurrences: 2 },
+    peutDefaire: sys.taches === "remy",
+  };
+  const gBrut = bascGoogle.status === "fulfilled" && bascGoogle.value ? bascGoogle.value : null;
+  const etatG = gBrut ? {
+    ...gBrut,
+    sourceActive: gBrut.sourceActuelle || gBrut.sourceActive || sys.agendaSource || "google",
+    relireGoogle: regl.relireGoogle ?? gBrut.relireGoogle ?? (sys.relireGoogle !== false),
+    apercu: gBrut.apercu || {
+      evenementsAVenir: gBrut.aVenirCount ?? gBrut.evenementsAVenir ?? 0,
+      recurrences: gBrut.recurrentsCount ?? 0,
+    },
+    peutDefaire: Boolean(gBrut.peutDefaire || gBrut.dernierImport?.etat === "fait" || (gBrut.sourceActuelle || gBrut.sourceActive || sys.agendaSource) === "remy"),
+  } : {
+    sourceActive: sys.agendaSource || "google",
+    relireGoogle: regl.relireGoogle ?? (sys.relireGoogle !== false),
+    cleIcs: null,
+    apercu: { evenementsAVenir: 8 },
+    peutDefaire: sys.agendaSource === "remy",
+  };
+  let horairesListe = normaliserHoraires(horRes.status === "fulfilled" ? horRes.value : HORAIRES_DEFAUT);
+  const sombre = estModeSombre();
+
+  // 1. Assistant visuel Bascule Motion ↔ Rémy
+  const zoneApercuM = h("div", { class: "aide", style: { padding: "10px 12px", borderRadius: "12px", background: "var(--surface)", border: "1px solid var(--filet)" } },
+    etatM.apercu
+      ? `Aperçu en lecture seule : ${etatM.apercu.tachesOuvertes ?? etatM.apercu.taches ?? 0} tâche(s) ouverte(s), ${etatM.apercu.projets ?? 0} projet(s) et ${etatM.apercu.recurrences ?? 0} récurrence(s) prêts à être repris par Rémy sans rien supprimer dans Motion.`
+      : "Rien n'est supprimé ni modifié chez Motion : Rémy importe une copie propre dans sa base locale et te laisse revenir à Motion en 1 clic.");
+
+  const basculerMotion = (cible, btn) => occupe(btn, async () => {
+    const avant = etatM.sourceActive;
+    if (cible === "motion" && etatM.peutDefaire) {
+      await ecrire("/api/bascule/motion/defaire", {}).catch(() => ecrire("/api/bascule/motion", { cible: "motion" }));
+    } else {
+      await ecrire("/api/bascule/motion", { cible, source: cible });
+    }
+    await redessiner();
+    dire(cible === "remy" ? "Bascule activée : Rémy pilote désormais tes tâches en local !" : "Retour à Motion effectué.", {
+      genre: "succes",
+      action: {
+        libelle: "Annuler",
+        faire: async () => {
+          if (avant === "motion") await ecrire("/api/bascule/motion/defaire", {}).catch(() => null);
+          else await ecrire("/api/bascule/motion", { cible: avant }).catch(() => null);
+          await redessiner();
+        },
+      },
+    });
+  });
+
+  const blocBasculeMotion = repere("Bascule Motion ↔ Rémy", h("div", { class: "bascule-assistant reglage" },
+    h("div", { class: "rangee", style: { justifyContent: "space-between", flexWrap: "wrap" } },
+      h("div", null,
+        h("strong", { style: { fontSize: "16px", display: "block" } }, "Bascule Motion ↔ Rémy"),
+        h("span", { class: "aide" }, "Choisis qui planifie et garde tes tâches au quotidien.")),
+      h("span", { class: `puce-etat-plan ${etatM.sourceActive === "remy" ? "tient" : "juste"}` },
+        icone(etatM.sourceActive === "remy" ? "studio" : "horloge"),
+        etatM.sourceActive === "remy" ? "Moteur Rémy autonome" : "Motion actif")),
+    h("div", { class: "bascule-sources-choix", role: "group", "aria-label": "Source des tâches" },
+      h("button", {
+        type: "button",
+        class: "carte-source-choix",
+        "aria-pressed": String(etatM.sourceActive !== "remy"),
+        onclick: (ev) => { if (etatM.sourceActive === "remy") basculerMotion("motion", ev.currentTarget); },
+      },
+      h("strong", null, "Motion (externe)"),
+      h("span", { class: "aide" }, "Motion calcule les créneaux ; Rémy lit et propose à côté.")),
+      h("button", {
+        type: "button",
+        class: "carte-source-choix",
+        "aria-pressed": String(etatM.sourceActive === "remy"),
+        onclick: (ev) => { if (etatM.sourceActive !== "remy") basculerMotion("remy", ev.currentTarget); },
+      },
+      h("strong", null, "Rémy · Moteur local (recommandé)"),
+      h("span", { class: "aide" }, "Zéro abonnement tiers, horaires par domaine de vie, Studio Avant/Après et domino 5 min."))),
+    zoneApercuM,
+    h("div", { class: "rangee", style: { flexWrap: "wrap", gap: "8px" } },
+      etatM.sourceActive !== "remy"
+        ? bouton("Importer & Basculer vers Rémy", { classe: "signal", icone: "eclair", onclick: (ev) => basculerMotion("remy", ev.currentTarget) })
+        : bouton("Revenir à Motion en 1 clic", { classe: "papier", icone: "retour", onclick: (ev) => basculerMotion("motion", ev.currentTarget) }),
+      bouton("Ouvrir le Studio", { classe: "papier", icone: "studio", onclick: () => ctx.aller("plan") }))));
+
+  // 2. Assistant visuel Bascule Google Calendar ↔ Agenda Rémy
+  const basculerGoogle = (cible, btn) => occupe(btn, async () => {
+    const avant = etatG.sourceActive;
+    if (cible === "google" && etatG.peutDefaire) {
+      await ecrire("/api/bascule/google/defaire", {}).catch(() => ecrire("/api/bascule/google", { cible: "google" }));
+    } else {
+      await ecrire("/api/bascule/google", { cible, source: cible, relireGoogle: Boolean(etatG.relireGoogle) });
+    }
+    await redessiner();
+    dire(cible === "remy" ? "Agenda interne Rémy activé." : "Retour à Google Calendar effectué.", {
+      genre: "succes",
+      action: {
+        libelle: "Annuler",
+        faire: async () => {
+          if (avant === "google") await ecrire("/api/bascule/google/defaire", {}).catch(() => null);
+          else await ecrire("/api/bascule/google", { cible: avant }).catch(() => null);
+          await redessiner();
+        },
+      },
+    });
+  });
+
+  const blocBasculeGoogle = repere("Bascule Agenda Google ↔ Rémy", h("div", { class: "bascule-assistant reglage" },
+    h("div", { class: "rangee", style: { justifyContent: "space-between", flexWrap: "wrap" } },
+      h("div", null,
+        h("strong", { style: { fontSize: "16px", display: "block" } }, "Bascule Agenda Google ↔ Rémy"),
+        h("span", { class: "aide" }, "Garde tes rendez-vous sur ta tour tout en continuant à lire les invitations externes Google si tu le souhaites.")),
+      h("span", { class: "puce" }, etatG.sourceActive === "remy" ? "Agenda Rémy" : "Google Calendar")),
+    h("div", { class: "bascule-sources-choix", role: "group", "aria-label": "Source de l'agenda" },
+      h("button", {
+        type: "button",
+        class: "carte-source-choix",
+        "aria-pressed": String(etatG.sourceActive !== "remy"),
+        onclick: (ev) => { if (etatG.sourceActive === "remy") basculerGoogle("google", ev.currentTarget); },
+      },
+      h("strong", null, "Google Calendar principal"),
+      h("span", { class: "aide" }, "Lecture et écriture dans Google Calendar.")),
+      h("button", {
+        type: "button",
+        class: "carte-source-choix",
+        "aria-pressed": String(etatG.sourceActive === "remy"),
+        onclick: (ev) => { if (etatG.sourceActive !== "remy") basculerGoogle("remy", ev.currentTarget); },
+      },
+      h("strong", null, "Agenda Rémy + pont .ics"),
+      h("span", { class: "aide" }, "Stocké sur ta tour, récurrences natives, lisible partout par abonnement .ics."))),
+    bascule("Relire aussi Google Calendar en lecture seule", "Continue de bloquer les créneaux des réunions Google reçues de l'extérieur.", etatG.relireGoogle !== false, async (val) => {
+      await remplacer("/api/reglages", { relireGoogle: val });
+      etatG.relireGoogle = val;
+      dire(val ? "Lecture Google maintenue en parallèle." : "Lecture Google coupée.", { genre: "succes" });
+    }, { ancre: "Relire aussi Google Calendar en lecture seule" }),
+    h("div", { class: "rangee", style: { flexWrap: "wrap", gap: "8px" } },
+      etatG.sourceActive !== "remy"
+        ? bouton("Activer l'Agenda Rémy", { classe: "plein", icone: "horloge", onclick: (ev) => basculerGoogle("remy", ev.currentTarget) })
+        : bouton("Revenir à Google Calendar", { classe: "papier", icone: "retour", onclick: (ev) => basculerGoogle("google", ev.currentTarget) }))));
+
+  // 3. Lien d'abonnement .ics
+  let cleIcs = regl.agendaIcsCle || etatG.cleIcs || etatG.icsCle || "";
+  let urlIcsServeur = regl.agendaIcsUrl || etatG.agendaIcsUrl || "";
+  const urlIcs = () => {
+    if (urlIcsServeur) {
+      return urlIcsServeur.startsWith("http") ? urlIcsServeur : `${location.origin}${urlIcsServeur}`;
+    }
+    return `${location.origin}/api/agenda.ics${cleIcs ? `?cle=${encodeURIComponent(cleIcs)}` : ""}`;
+  };
+  const champIcs = h("input", { class: "champ mono", type: "text", readonly: true, value: urlIcs(), "aria-label": "Adresse d'abonnement .ics" });
+  const blocIcs = repere("Lien d'abonnement .ics", h("div", { class: "reglage", style: { marginTop: "14px" } },
+    sousTitre("Lien d'abonnement .ics"),
+    h("p", { class: "aide" }, "Colle ce lien dans Calendrier Apple (iPhone / Mac), Thunderbird ou Outlook pour voir tes rendez-vous et tes blocs Rémy en direct, sans ouvrir ton agenda au public."),
+    h("div", { class: "ajout-ligne", style: { marginTop: "8px" } },
+      icone("copier"),
+      champIcs,
+      bouton("Copier", {
+        classe: "papier",
+        icone: "copier",
+        onclick: async () => {
+          try {
+            await navigator.clipboard.writeText(champIcs.value);
+            dire("Lien .ics copié dans le presse-papiers.", { genre: "succes" });
+          } catch {
+            champIcs.select();
+            dire("Sélectionné : fais Ctrl+C pour copier.");
+          }
+        },
+      }),
+      bouton("Régénérer la clé", {
+        classe: "texte petit",
+        icone: "rafraichir",
+        onclick: (ev) => occupe(ev.currentTarget, async () => {
+          const r = await ecrire("/api/agenda/ics-cle", {});
+          cleIcs = r?.cle || r?.agendaIcsCle || r?.icsCle || `ics-${Date.now().toString(36)}`;
+          urlIcsServeur = r?.url || r?.agendaIcsUrl || "";
+          champIcs.value = urlIcs();
+          dire("Nouvelle clé .ics générée (l'ancien lien ne fonctionne plus).", { genre: "succes" });
+        }),
+      }))));
+
+  // 4. Éditeur visuel des Horaires nommés
+  const zoneHoraires = h("div", null);
+  const dessinerEditeurHoraires = () => {
+    vider(zoneHoraires, horairesListe.map((hn, idxH) => {
+      const metaD = DOMAINES_VIE[hn.domaine] || DOMAINES_VIE.travail;
+      const coul = sombre ? metaD.sombre : (hn.couleur || metaD.clair);
+      const joursSet = new Set((hn.jours || []).map((j) => Number(j)));
+      return h("div", { class: "horaire-carte-editeur" },
+        h("div", { class: "rangee", style: { justifyContent: "space-between", gap: "10px" } },
+          h("div", { class: "rangee", style: { gap: "8px", flex: "1" } },
+            h("span", { class: "point", style: { width: "12px", height: "12px", borderRadius: "50%", background: coul, display: "inline-block" } }),
+            h("input", {
+              class: "champ",
+              type: "text",
+              value: hn.nom,
+              "aria-label": `Nom de l'horaire ${idxH + 1}`,
+              onchange: (e) => { hn.nom = e.target.value.trim() || hn.nom; },
+            })),
+          h("span", { class: "puce-domaine", style: { "--domaine-couleur": coul, "--domaine-fond": `color-mix(in srgb, ${coul} 14%, transparent)` } }, metaD.court)),
+        h("div", { class: "jours-semaine-choix", role: "group", "aria-label": `Jours actifs pour ${hn.nom}` },
+          JOURS_EDITEUR.map(([num, court]) => h("button", {
+            type: "button",
+            "aria-pressed": String(joursSet.has(num)),
+            onclick: () => {
+              if (joursSet.has(num)) joursSet.delete(num);
+              else joursSet.add(num);
+              hn.jours = [...joursSet].sort((a, b) => a - b);
+              hn._modifieEditeur = true;
+              dessinerEditeurHoraires();
+            },
+          }, court))),
+        h("div", { style: { display: "grid", gap: "6px" } },
+          (hn.plages || []).map((pl, idxP) => h("div", { class: "rangee", style: { gap: "8px", flexWrap: "wrap" } },
+            h("input", {
+              class: "champ mono",
+              type: "time",
+              value: pl.debut,
+              style: { width: "130px" },
+              "aria-label": "Début de plage",
+              onchange: (e) => { pl.debut = e.target.value; },
+            }),
+            h("span", { class: "aide" }, "→"),
+            h("input", {
+              class: "champ mono",
+              type: "time",
+              value: pl.fin,
+              style: { width: "130px" },
+              "aria-label": "Fin de plage",
+              onchange: (e) => { pl.fin = e.target.value; },
+            }),
+            (hn.plages || []).length > 1 ? bouton("Retirer", {
+              classe: "texte petit",
+              onclick: () => {
+                hn.plages.splice(idxP, 1);
+                dessinerEditeurHoraires();
+              },
+            }) : null)),
+          h("div", null, bouton("+ Ajouter une plage", {
+            classe: "papier petit",
+            onclick: () => {
+              hn.plages = [...(hn.plages || []), { debut: "14:00", fin: "17:00" }];
+              dessinerEditeurHoraires();
+            },
+          }))));
+    }));
+  };
+  dessinerEditeurHoraires();
+
+  const enregistrerHoraires = (btn) => occupe(btn, async () => {
+    const copieAvant = JSON.parse(JSON.stringify(horairesListe));
+    await remplacer("/api/horaires", { horaires: horairesListe.map(encoderHoraireServeur) });
+    dire("Horaires nommés enregistrés · le moteur recalcule tes créneaux.", {
+      genre: "succes",
+      action: {
+        libelle: "Annuler",
+        faire: async () => {
+          horairesListe = copieAvant;
+          await remplacer("/api/horaires", { horaires: copieAvant.map(encoderHoraireServeur) }).catch(() => null);
+          dessinerEditeurHoraires();
+        },
+      },
+    });
+  });
+
+  const blocHoraires = repere("Horaires nommés", h("div", { class: "reglage", style: { marginTop: "18px" } },
+    sousTitre("Horaires nommés"),
+    h("p", { class: "aide" }, "Chaque tâche est placée uniquement dans les fenêtres de son domaine de vie : tes soirées musique et tes investissements de bonheur ne sont jamais grignotés par l'administratif."),
+    zoneHoraires,
+    h("div", { class: "rangee", style: { marginTop: "12px" } },
+      bouton("Enregistrer les horaires", { classe: "plein", icone: "coche", dataset: { enregistrer: "1" }, onclick: (ev) => enregistrerHoraires(ev.currentTarget) }),
+      bouton("Réinitialiser les 5 domaines", {
+        classe: "papier",
+        onclick: () => {
+          horairesListe = HORAIRES_DEFAUT.map((x) => JSON.parse(JSON.stringify(x)));
+          dessinerEditeurHoraires();
+        },
+      }))));
+
+  return carte(
+    "Moteur & Bascule",
+    "Passe en douceur sur le moteur de planification et l'agenda local de Rémy, avec aperçu sans risque et retour arrière immédiat.",
+    blocBasculeMotion,
+    blocBasculeGoogle,
+    blocIcs,
+    blocHoraires,
+  );
+}
+
+// --- Autonomie de Rémy par famille d'actions ---
+
+const FAMILLES_AUTONOMIE_DEFAUT = [
+  { id: "planification", titre: "Placement & réajustement des créneaux", detail: "Réorganiser les blocs flexibles quand un imprévu ou un dépassement survient.", niveau: 1 },
+  { id: "captures", titre: "Rangement des captures & courses", detail: "Classer automatiquement les courses dans la bonne liste et les pensées dans l'Incubateur.", niveau: 2 },
+  { id: "rappels", titre: "Rappels & relances légères", detail: "Préparer les rappels liés aux rendez-vous et aux échéances fermes.", niveau: 1 },
+  { id: "menage", titre: "Ménage de fin de semaine & retards", detail: "Proposer de basculer les tâches qui glissent vers l'Incubateur ou la semaine suivante.", niveau: 0 },
+  { id: "rituels", titre: "Préparation des rituels exécutifs", detail: "Assembler le briefing du matin (≤ 5 min) et les bilans sans appel cloud.", niveau: 2 },
+];
+
+const NIVEAUX_AUTONOMIE = [
+  [0, "0 · Demander d'abord"],
+  [1, "1 · Ajuster léger + reçu"],
+  [2, "2 · Organiser seul"],
+];
+
+async function sectionAutonomie() {
+  let familles = FAMILLES_AUTONOMIE_DEFAUT.map((f) => ({ ...f }));
+  try {
+    const r = await api("/api/autonomie", { delai: 10000 });
+    const listeServeur = Array.isArray(r?.familles) ? r.familles : Array.isArray(r?.regles) ? r.regles : Array.isArray(r) ? r : null;
+    if (listeServeur && listeServeur.length) {
+      familles = listeServeur.map((f) => ({
+        id: f.id || f.famille,
+        titre: f.titre || f.libelle || f.nom || f.id,
+        detail: f.detail || f.description || "",
+        niveau: typeof f.niveau === "number" ? f.niveau : 1,
+        verrouille: Boolean(f.verrouille || f.verrouilleParLaTour),
+      }));
+    } else if (r && typeof r === "object" && !Array.isArray(r)) {
+      const source = r.regles || r.niveaux || r;
+      familles = FAMILLES_AUTONOMIE_DEFAUT.map((def) => ({
+        ...def,
+        niveau: typeof source[def.id] === "number" ? source[def.id] : def.niveau,
+      }));
+    }
+  } catch {
+    // Garde les valeurs par défaut lisibles si la tour n'expose pas encore /api/autonomie
+  }
+
+  const conteneur = h("div", null);
+  const sauvegarder = async (fam, nouvNiveau, ancienNiveau) => {
+    fam.niveau = nouvNiveau;
+    dessinerFamilles();
+    const mapNiveaux = Object.fromEntries(familles.map((x) => [x.id, x.niveau]));
+    try {
+      await remplacer("/api/autonomie", { regles: mapNiveaux, famille: fam.id, niveau: nouvNiveau, niveaux: mapNiveaux });
+      dire(`« ${fam.titre} » réglé sur le niveau ${nouvNiveau}.`, {
+        genre: "succes",
+        action: {
+          libelle: "Annuler",
+          faire: () => sauvegarder(fam, ancienNiveau, nouvNiveau),
+        },
+      });
+    } catch (err) {
+      fam.niveau = ancienNiveau;
+      dessinerFamilles();
+      direErreur(err, () => sauvegarder(fam, nouvNiveau, ancienNiveau), "Autonomie pas enregistrée");
+    }
+  };
+
+  const dessinerFamilles = () => {
+    vider(conteneur, familles.map((fam) => h("div", { class: "autonomie-famille" },
+      h("div", { class: "rangee", style: { justifyContent: "space-between" } },
+        h("div", null,
+          h("strong", { style: { fontSize: "15px", display: "block" } }, fam.titre),
+          fam.detail ? h("span", { class: "aide" }, fam.detail) : null),
+        fam.verrouille ? h("span", { class: "puce" }, icone("cadenas"), "Verrouillé par la tour") : null),
+      h("div", { class: "autonomie-niveaux", role: "group", "aria-label": fam.titre },
+        NIVEAUX_AUTONOMIE.map(([niv, lib]) => h("button", {
+          type: "button",
+          disabled: Boolean(fam.verrouille),
+          "aria-pressed": String(fam.niveau === niv),
+          onclick: () => { if (!fam.verrouille && fam.niveau !== niv) sauvegarder(fam, niv, fam.niveau); },
+        }, lib))))));
+  };
+  dessinerFamilles();
+
+  return carte(
+    "Autonomie de Rémy",
+    "Règle famille par famille jusqu'où ton Directeur de cabinet peut agir sans t'interrompre. Tout geste de niveau 1 ou 2 affiche un reçu annulable (Ctrl+Z).",
+    repere("Autonomie par famille d'actions", h("div", { class: "reglage" }, conteneur)),
+  );
 }

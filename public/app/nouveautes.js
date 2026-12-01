@@ -23,6 +23,19 @@ const p = (icone, titre, texte) => Object.freeze({ icone, titre, texte });
 const n = (id, serie, date, titre, capacite, pages, { remplace = null, aRemplacer = false } = {}) => Object.freeze({ id, serie, date, titre, capacite, pages, remplace, aRemplacer });
 
 export const CATALOGUE = [
+  // Série 11 (1/12) : Studio Planification interactif, Focus / Premier domino 5 min, Incubateur & Bascule (6 pages).
+  n("studio-planification", 11, "1 déc.", "Studio Planification & Aperçu Avant/Après", "plan-studio-v1", [
+    p("studio", "Jour, 3 Jours ou Semaine", "L'onglet Studio (ou P au clavier) affiche tes journées à l'échelle réelle, colorées par domaine de vie : Travail, Terrain, Musique, Perso et Investissements de bonheur."),
+    p("epingle", "Déplace, simule et soulage", "Tire un bloc à la souris ou ajuste sa bordure basse : Rémy simule l'effet Avant/Après avant d'épingler. Une échéance casse ? « Soulager ma semaine » propose 3 scénarios A/B/C."),
+  ]),
+  n("focus-et-domino", 11, "1 déc.", "Premier domino 5 min & Mode Focus", "focus-domino-v1", [
+    p("domino", "5 minutes pour lancer l'élan", "Sur la carte « Maintenant » (ou F au clavier), « Premier domino (5 min) » ouvre un minuteur plein écran apaisé qui brise l'inertie sans pression."),
+    p("pleinEcran", "Prévu contre réel & +15 min simulé", "Prolonge une tâche de +5, +15 ou +30 min : l'impact sur le reste de ta journée s'affiche en direct avant de confirmer."),
+  ]),
+  n("incubateur-et-bascule", 11, "1 déc.", "Incubateur, Bascule & Ctrl+Z partout", "incubateur-v1", [
+    p("incubateur", "Cap à 3 projets & Incubateur", "Projets met en avant tes 3 chantiers phares et garde tes pistes en maturation dans l'Incubateur, sans polluer ton agenda."),
+    p("curseurs", "Bascule en douceur & Ctrl+Z", "Réglages › Moteur & Bascule permet de passer de Motion et Google vers Rémy avec retour arrière en un clic. Chaque geste s'annule au clavier par Ctrl+Z."),
+  ]),
   // Série 10 (12/11, second lot) : la série 9 tient déjà sur deux feuilles (11 pages) ; la 10 en a 8.
   n("projets-bloques", 10, "12 nov.", "Un projet qui en attend un autre", "projets-bloques-v1", [
     p("pause", "« Bloqué par… » sur un projet", "Dans Projets, ouvre un projet Motion ou un dossier : « Choisir ce qu'il attend… », une tâche ou un autre projet. Aucune de ses tâches ne t'est proposée avant ; elles disent « Projet … bloqué par … »."),

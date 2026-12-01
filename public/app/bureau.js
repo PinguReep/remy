@@ -119,6 +119,31 @@ export function rappelsADire(rappels, { maintenant = Date.now(), deja = new Set(
   return { notifications, cles: dus.map(cleRappel) };
 }
 
+/**
+ * Rendez-vous fixes imminents (dans les 10 prochaines minutes) : une seule
+ * notification native par événement (`rdv:<id>@<debut>`).
+ */
+export function rdvImminentsADire(evenements, { maintenant = Date.now(), deja = new Set() } = {}) {
+  const notifications = [];
+  const cles = [];
+  for (const ev of evenements || []) {
+    if (!ev || ev.touteLaJournee || typeof ev.debut !== "number") continue;
+    const dansMs = ev.debut - maintenant;
+    const cle = `rdv:${ev.id || ev.titre}@${ev.debut}`;
+    if (dansMs >= -2 * 60e3 && dansMs <= 10 * 60e3 && !deja.has(cle)) {
+      const min = Math.max(0, Math.round(dansMs / 60e3));
+      notifications.push({
+        titre: borner(ev.titre || "Rendez-vous", 80),
+        corps: borner(min <= 1 ? `Commence maintenant (${heure(ev.debut)})` : `Dans ${min} min (${heure(ev.debut)})${ev.lieu ? ` · ${ev.lieu}` : ""}`, 240),
+        cle,
+        vue: "plan/jour",
+      });
+      cles.push(cle);
+    }
+  }
+  return { notifications, cles };
+}
+
 const jourISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const aHeure = (d, hhmm) => {
   const [hh, mm] = String(hhmm || "").split(":").map(Number);
@@ -350,6 +375,19 @@ export function creerTic({
         if (err?.nature === "auth") await direDeconnecte(maintenant);
         // Tour injoignable : on réessaiera à la prochaine minute.
       }
+    }
+    if (r.rdv === true && sait("semaine-v1")) {
+      try {
+        const sem = await lire("/api/semaine?jours=1", { delai: 12000 });
+        const evs = (sem?.jours?.[0]?.items || []).filter((x) => x.type === "rdv");
+        const { notifications: notifsRdv } = rdvImminentsADire(evs, { maintenant, deja: memoire.deja() });
+        for (const nr of notifsRdv) {
+          try {
+            await notif(nr.titre, nr.corps, nr.cle, nr.vue);
+            memoire.noter([nr.cle]);
+          } catch {}
+        }
+      } catch {}
     }
   };
 }

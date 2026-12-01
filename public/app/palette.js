@@ -1,18 +1,34 @@
-// La palette de commandes (Ctrl+K) : aller à une vue, noter, ouvrir une
-// conversation, une liste, un dossier, un réglage. ↑ ↓ pour choisir, Entrée
-// pour lancer, Échap pour fermer. Rien n'est envoyé à la tour en tapant : les
-// listes sont lues une fois à l'ouverture.
+// La palette de commandes universelle (Ctrl+K / Cmd+K) : aller à une vue,
+// piloter le Studio, lancer un Premier domino 5 min ou Mode Focus, soulager la
+// semaine, créer tâche/RDV/course/idée, chercher dans les conversations,
+// l'Incubateur, les listes, les dossiers et les réglages. ↑ ↓ pour choisir,
+// Entrée pour lancer, Échap pour fermer. Rien n'est envoyé à la tour en tapant.
 import { api, sait } from "./api.js";
-import { h, vider, icone, appliquerTheme, local } from "./ui.js";
+import { h, vider, icone, appliquerTheme, local, ctrl, annulerDerniereAction, dire } from "./ui.js";
 
-const ORDRE = ["Aller à", "Actions", "Listes", "Dossiers", "Conversations", "Réglages"];
+const ORDRE = ["Aller à", "Actions", "Incubateur", "Listes", "Dossiers", "Conversations", "Réglages"];
 const plier = (s) => String(s || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 export async function ouvrir({ contexte, vues, vueCourante }) {
   if (document.querySelector("dialog.palette")) return;
-  const champ = h("input", { class: "champ", type: "text", placeholder: "Aller à, noter, chercher un fil, un réglage…", "aria-label": "Commande", role: "combobox", "aria-expanded": "true", "aria-controls": "palette-liste", autocomplete: "off" });
+  const champ = h("input", {
+    class: "champ",
+    type: "text",
+    placeholder: "Aller à, Focus 5 min, soulager la semaine, noter, chercher un fil ou un réglage…",
+    "aria-label": "Commande",
+    role: "combobox",
+    "aria-expanded": "true",
+    "aria-controls": "palette-liste",
+    autocomplete: "off",
+  });
   const liste = h("ul", { class: "palette-liste", id: "palette-liste", role: "listbox" });
-  const d = h("dialog", { class: "feuille palette", "aria-label": "Palette de commandes" }, h("div", { class: "palette-champ" }, champ), liste);
+  const pied = h("div", {
+    class: "aide",
+    style: { padding: "8px 16px", borderTop: "1px solid var(--filet)", display: "flex", justifyContent: "space-between", fontSize: "12px" },
+  },
+  h("span", null, "↑↓ naviguer · Entrée exécuter · Échap fermer"),
+  h("span", { style: { fontFamily: "var(--mono)" } }, `${ctrl}+K`));
+  const d = h("dialog", { class: "feuille palette", "aria-label": "Palette de commandes" }, h("div", { class: "palette-champ" }, champ), liste, pied);
   document.body.append(d);
   d.showModal();
   champ.focus();
@@ -51,7 +67,7 @@ export async function ouvrir({ contexte, vues, vueCourante }) {
     }
     choisi = Math.min(choisi, Math.max(0, affiches.length - 1));
     if (!affiches.length) {
-      vider(liste, h("li", { class: "palette-vide" }, `Rien pour « ${champ.value} ». Entrée : noter ce texte.`));
+      vider(liste, h("li", { class: "palette-vide" }, `Rien pour « ${champ.value} ». Entrée : noter ce texte directement.`));
       return;
     }
     let groupe = null;
@@ -61,8 +77,17 @@ export async function ouvrir({ contexte, vues, vueCourante }) {
         groupe = e.groupe;
         lignes.push(h("li", { class: "palette-groupe", role: "presentation" }, groupe));
       }
-      lignes.push(h("li", { class: "palette-item", role: "option", id: `palette-${i}`, "aria-selected": String(i === choisi), onclick: () => lancer(i), onmousemove: (ev) => { if (vraiMouvement(ev) && choisi !== i) { choisi = i; majChoix(); } } },
-        icone(e.icone || "fleche"), h("span", null, e.titre), e.detail ? h("span", { class: "detail" }, e.detail) : null));
+      lignes.push(h("li", {
+        class: "palette-item",
+        role: "option",
+        id: `palette-${i}`,
+        "aria-selected": String(i === choisi),
+        onclick: () => lancer(i),
+        onmousemove: (ev) => { if (vraiMouvement(ev) && choisi !== i) { choisi = i; majChoix(); } },
+      },
+      icone(e.icone || "fleche"),
+      h("span", null, e.titre),
+      e.detail ? h("span", { class: "detail" }, e.detail) : null));
       return lignes;
     }));
     champ.setAttribute("aria-activedescendant", `palette-${choisi}`);
@@ -98,13 +123,12 @@ export async function ouvrir({ contexte, vues, vueCourante }) {
   });
   dessiner();
 
-  // Ce qui se cherche par son nom : conversations, listes, dossiers, réglages.
-  // Recherche web, secours, circuits : la tour dit s'ils existent ; lus ici
-  // quand Réglages n'a pas encore été ouvert (un échec n'enlève que ces lignes).
-  const [convs, listes, dossiers, reglages] = await Promise.allSettled([
+  // Ce qui se cherche par son nom : conversations, listes, dossiers, incubateur, réglages.
+  const [convs, listes, dossiers, incubateur, reglages] = await Promise.allSettled([
     api("/api/conversations", { delai: 8000 }),
     api("/api/listes", { delai: 8000 }),
     api("/api/dossiers", { delai: 8000 }),
+    sait("incubateur-v1") ? api("/api/incubateur", { delai: 8000 }) : Promise.resolve(null),
     import("./vues/reglages.js").then(async (m) => {
       await m.prechargerReglages?.().catch(() => {});
       return m;
@@ -114,8 +138,22 @@ export async function ouvrir({ contexte, vues, vueCourante }) {
   if (convs.status === "fulfilled" && Array.isArray(convs.value)) {
     elements.push(...convs.value.slice(0, 200).map((c) => ({ groupe: "Conversations", titre: c.title || "Sans titre", icone: c.prive ? "cadenas" : "remy", faire: aller(`remy/${encodeURIComponent(c.id)}`) })));
   }
-  if (listes.status === "fulfilled") elements.push(...(listes.value.listes || []).map((l) => ({ groupe: "Listes", titre: l.nom, icone: "liste", mots: "liste", faire: aller(`projets/liste/${encodeURIComponent(l.id)}`) })));
-  if (dossiers.status === "fulfilled") elements.push(...(dossiers.value.dossiers || []).map((x) => ({ groupe: "Dossiers", titre: x.nom, icone: "dossier", mots: "dossier projet", faire: aller(`projets/dossier/${encodeURIComponent(x.id)}`) })));
+  if (listes.status === "fulfilled") elements.push(...(listes.value?.listes || []).map((l) => ({ groupe: "Listes", titre: l.nom, icone: "liste", mots: "liste courses", faire: aller(`projets/liste/${encodeURIComponent(l.id)}`) })));
+  if (dossiers.status === "fulfilled") elements.push(...(dossiers.value?.dossiers || []).map((x) => ({ groupe: "Dossiers", titre: x.nom, icone: "dossier", mots: "dossier projet", faire: aller(`projets/dossier/${encodeURIComponent(x.id)}`) })));
+  if (incubateur.status === "fulfilled" && incubateur.value) {
+    const idees = Array.isArray(incubateur.value.elements)
+      ? incubateur.value.elements
+      : Array.isArray(incubateur.value.idees)
+        ? incubateur.value.idees
+        : (Array.isArray(incubateur.value) ? incubateur.value : []);
+    elements.push(...idees.slice(0, 80).map((idObj) => ({
+      groupe: "Incubateur",
+      titre: idObj.titre || idObj.texte || "Idée",
+      icone: "incubateur",
+      mots: "incubateur idee",
+      faire: aller("projets/incubateur"),
+    })));
+  }
   if (reglages.status === "fulfilled") reglagesModule = reglages.value;
   dessiner();
 }
@@ -127,8 +165,18 @@ export async function ouvrir({ contexte, vues, vueCourante }) {
 export function lignesDeBase({ contexte, vues, vueCourante = () => null, sait: connait = sait }) {
   const aller = (r) => () => contexte.aller(r);
   return [
-    ...vues.map((v, i) => ({ groupe: "Aller à", titre: v.titre, icone: v.icone, detail: `Ctrl ${i + 1}`, faire: aller(v.id) })),
+    ...vues.map((v, i) => ({ groupe: "Aller à", titre: v.titre, icone: v.icone, detail: `${ctrl} ${i + 1}`, faire: aller(v.id) })),
     { groupe: "Actions", titre: "Noter quelque chose", icone: "plus", detail: "N", faire: () => contexte.noter() },
+    { groupe: "Actions", titre: "Premier domino (5 min)", icone: "domino", detail: "F", mots: "domino focus 5 minutes demarrer concentration", faire: () => import("./vues/focus.js").then((m) => m.lancerFocusRapide({ mode: "domino5", contexte })) },
+    { groupe: "Actions", titre: "Mode Focus plein écran", icone: "pleinEcran", mots: "focus minuteur concentration profond", faire: () => import("./vues/focus.js").then((m) => m.lancerFocusRapide({ mode: "focus", contexte })) },
+    { groupe: "Actions", titre: "Studio Planification · Semaine", icone: "studio", detail: "P", mots: "studio calendrier semaine planning", faire: aller("plan") },
+    { groupe: "Actions", titre: "Studio Planification · 3 Jours", icone: "studio", mots: "studio calendrier 3 jours planning", faire: aller("plan/3jours") },
+    { groupe: "Actions", titre: "Studio Planification · Jour", icone: "studio", mots: "studio calendrier jour frise", faire: aller("plan/jour") },
+    { groupe: "Actions", titre: "Soulager ma semaine (Scénarios A/B/C)", icone: "soulager", mots: "soulager surcharge arbitrage deborde scenarios", faire: aller("plan/soulager") },
+    { groupe: "Actions", titre: "Créer une tâche", icone: "coche", mots: "creer ajouter tache faire", faire: () => contexte.noter("Faire ") },
+    { groupe: "Actions", titre: "Ajouter un rendez-vous", icone: "horloge", mots: "creer ajouter rdv agenda evenement", faire: () => contexte.noter("RDV ") },
+    { groupe: "Actions", titre: "Ajouter aux courses", icone: "chariot", mots: "courses acheter liste supermarche", faire: () => contexte.noter("Acheter ") },
+    { groupe: "Actions", titre: "Incubateur d'idées", icone: "incubateur", mots: "incubateur idees maturation", faire: aller("projets/incubateur") },
     { groupe: "Actions", titre: "Nouvelle conversation", icone: "remy", faire: aller("remy/nouvelle") },
     { groupe: "Actions", titre: "Nouvelle conversation privée", icone: "cadenas", faire: () => { try { localStorage.setItem("remy-nouvelle-privee", "true"); } catch {} contexte.aller("remy/nouvelle"); } },
     { groupe: "Actions", titre: "Rafraîchir la vue", icone: "rafraichir", faire: () => vueCourante()?.module?.actualiser?.() },
@@ -139,17 +187,20 @@ export function lignesDeBase({ contexte, vues, vueCourante = () => null, sait: c
     { groupe: "Actions", titre: "Catégories", icone: "curseurs", mots: "catégories étiquettes", faire: aller("projets/categories") },
     // L'historique des actions, avec son « Annuler » (Projets › Historique ; l'horloge d'Aujourd'hui).
     connait("historique-v1") || connait("historique-v2") ? { groupe: "Actions", titre: "Historique des actions", icone: "horloge", mots: "historique annuler défaire journal", faire: aller("projets/historique") } : null,
+    { groupe: "Actions", titre: "Annuler le dernier geste", icone: "retour", detail: `${ctrl} Z`, mots: "undo rebrousser", faire: () => annulerDerniereAction().then((ok) => { if (!ok) dire("Aucune action récente à annuler ici."); }) },
     // Les feuilles d'Aujourd'hui (#/aujourdhui/<quoi>, contrat B) et la journée préparée pour Rémy (contrat C).
     { groupe: "Actions", titre: "À voir avec Rémy", icone: "remy", mots: "boîte sujets nuit", faire: aller("aujourdhui/boite") },
     connait("rituel-v1") ? { groupe: "Actions", titre: "Briefing du matin", icone: "soleil", mots: "rituel matin", faire: aller("aujourdhui/briefing") } : null,
-    connait("rituel-v1") ? { groupe: "Actions", titre: "Bilan du soir", icone: "lune", mots: "rituel soir", faire: aller("aujourdhui/bilan") } : null,
+    connait("rituel-v1") ? { groupe: "Actions", titre: "Bilan du soir", icone: "lune", mots: "rituel soir energie motivation", faire: aller("aujourdhui/bilan") } : null,
     connait("a-trancher-v1") ? { groupe: "Actions", titre: "À trancher", icone: "liste", mots: "trier tri ménage", faire: aller("aujourdhui/trancher") } : null,
-    connait("a-trancher-v1") ? { groupe: "Actions", titre: "Revue de la semaine", icone: "calendrier", mots: "dimanche hebdo", faire: aller("aujourdhui/revue") } : null,
+    connait("a-trancher-v1") ? { groupe: "Actions", titre: "Revue de la semaine", icone: "calendrier", mots: "dimanche hebdo ceo levier equilibre", faire: aller("aujourdhui/revue") } : null,
     connait("a-trancher-v1") ? { groupe: "Actions", titre: "Retards au retour", icone: "retard", mots: "retard retards en retard absent absence", faire: aller("aujourdhui/retards") } : null,
     { groupe: "Actions", titre: "Faire connaissance", icone: "personne", mots: "onboarding présentation connaissance découvrir", faire: aller("aujourdhui/connaissance") },
     connait("semaine-v1") ? { groupe: "Actions", titre: "Prochaines heures", icone: "horloge", detail: "H", mots: "maintenant ce soir demain matin pourquoi ordre projet heures", faire: () => import("./vues/heures.js").then((m) => m.ouvrir({ contexte })) } : null,
     connait("planning-remy-v1") ? { groupe: "Actions", titre: "Le planning de Rémy, à côté de Motion", icone: "deplacer", mots: "planificateur fantôme comparer motion écarts pourquoi ordre jugement", faire: () => import("./vues/planning-remy.js").then((m) => m.ouvrir({ contexte })) } : null,
     connait("semaine-v1") ? { groupe: "Actions", titre: "Les 7 jours à l'échelle", icone: "horloge", mots: "semaine demain échelle", faire: aller("aujourdhui/echelle/7jours") } : null,
+    { groupe: "Actions", titre: "Bascule Motion / Google & Horaires nommés", icone: "curseurs", mots: "bascule motion google horaires ics abonnement", faire: aller("reglages/taches-agenda") },
+    { groupe: "Actions", titre: "Autonomie par famille d'actions", icone: "bouclier", mots: "autonomie permissions niveaux", faire: aller("reglages/autonomie") },
     { groupe: "Actions", titre: "Organiser ma journée avec Rémy", icone: "remy", mots: "journée planning organiser", faire: organiserLaJournee(contexte) },
     { groupe: "Actions", titre: "Thème clair", icone: "soleil", faire: () => appliquerTheme("light") },
     { groupe: "Actions", titre: "Thème sombre", icone: "lune", faire: () => appliquerTheme("dark") },
@@ -177,7 +228,7 @@ export function filtrer(elements, q) {
     })
     .filter(Boolean)
     .sort((a, b) => b.score - a.score || ORDRE.indexOf(a.e.groupe) - ORDRE.indexOf(b.e.groupe))
-    .slice(0, 40)
+    .slice(0, 44)
     .map((x) => x.e);
   return mots.length ? r : r.filter((e) => e.groupe === "Aller à" || e.groupe === "Actions");
 }

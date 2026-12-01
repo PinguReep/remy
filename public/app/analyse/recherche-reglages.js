@@ -21,6 +21,8 @@ export const SECTIONS = [
   { id: "noter", titre: "Noter", icone: "plus", groupe: "Cet ordinateur" },
   { id: "file", titre: "Envoi en attente", icone: "envoyer", groupe: "Cet ordinateur" },
   { id: "remy", titre: "Rémy", icone: "remy", groupe: "Rémy" },
+  { id: "taches-agenda", titre: "Moteur & Bascule", icone: "studio", groupe: "Rémy" },
+  { id: "autonomie", titre: "Autonomie de Rémy", icone: "bouclier", groupe: "Rémy" },
   { id: "memoire", titre: "Ce que Rémy sait de toi", icone: "ampoule", groupe: "Rémy" },
   { id: "priorites", titre: "Ce qui compte", icone: "etoile", groupe: "Rémy" },
   { id: "modele", titre: "Modèle", icone: "cpu", groupe: "Rémy" },
@@ -197,6 +199,18 @@ export const INDEX = [
     { ancre: "Interface classique", mots: ["classique", "ancienne interface", "roadmap", "consigne"] }),
   entree("deconnexion", "Se déconnecter", "Il faudra retaper le mot de passe.", "avance",
     { ancre: "Se déconnecter", mots: ["déconnexion", "déconnecter", "quitter", "sortir", "compte", "mot de passe", "logout"] }),
+  entree("tachesAgenda", "Moteur & Bascule", "Basculer de Motion et Google vers Rémy, éditer tes horaires nommés et ton flux .ics.", "taches-agenda",
+    { mots: ["bascule", "migrer", "studio", "moteur", "cadence"] }),
+  entree("bascule.motion", "Bascule Motion ↔ Rémy", "Importer tes tâches Motion en lecture seule et revenir en arrière en un clic.", "taches-agenda",
+    { ancre: "Bascule Motion ↔ Rémy", mots: ["bascule", "migrer", "motion", "autonome"] }),
+  entree("bascule.google", "Bascule Agenda Google ↔ Rémy", "Passer sur l'agenda interne de Rémy tout en relisant Google si tu veux.", "taches-agenda",
+    { ancre: "Bascule Agenda Google ↔ Rémy", mots: ["bascule", "migrer", "agenda interne"] }),
+  entree("agenda.ics", "Lien d'abonnement .ics", "Voir les événements et blocs de Rémy dans Calendrier Apple ou Outlook.", "taches-agenda",
+    { ancre: "Lien d'abonnement .ics", mots: ["ics", "ical", "abonnement", "calendrier apple", "flux"] }),
+  entree("horaires.nommes", "Horaires nommés", "Tes plages Travail, Terrain, Musique, Perso et Investissements de bonheur.", "taches-agenda",
+    { ancre: "Horaires nommés", mots: ["horaires", "plages", "musique", "bonheur", "deep work", "semaine type"] }),
+  entree("autonomie", "Autonomie de Rémy", "Régler famille par famille ce que Rémy demande, ajuste ou organise.", "autonomie",
+    { ancre: "Autonomie par famille d'actions", mots: ["autonomie", "niveaux", "permissions", "délégation", "familles"] }),
 ];
 
 /** Proposées quand rien ne correspond. */
