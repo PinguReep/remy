@@ -2388,9 +2388,16 @@ async function sectionTachesAgenda() {
         ? bouton("Activer l'Agenda Rémy", { classe: "plein", icone: "horloge", onclick: (ev) => basculerGoogle("remy", ev.currentTarget) })
         : bouton("Revenir à Google Calendar", { classe: "papier", icone: "retour", onclick: (ev) => basculerGoogle("google", ev.currentTarget) }))));
 
-  // 3. Lien d'abonnement .ics
+  // 3. Lien d'abonnement .ics (génère automatiquement la clé à la première ouverture si absente)
   let cleIcs = regl.agendaIcsCle || etatG.cleIcs || etatG.icsCle || "";
   let urlIcsServeur = regl.agendaIcsUrl || etatG.agendaIcsUrl || "";
+  if (!cleIcs && (!urlIcsServeur || !urlIcsServeur.includes("cle="))) {
+    try {
+      const rInit = await ecrire("/api/agenda/ics-cle", {});
+      cleIcs = rInit?.cle || rInit?.agendaIcsCle || rInit?.icsCle || "";
+      urlIcsServeur = rInit?.url || rInit?.agendaIcsUrl || "";
+    } catch {}
+  }
   const urlIcs = () => {
     if (urlIcsServeur) {
       return urlIcsServeur.startsWith("http") ? urlIcsServeur : `${location.origin}${urlIcsServeur}`;

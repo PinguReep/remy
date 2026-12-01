@@ -4,17 +4,102 @@
 // l'Incubateur, les listes, les dossiers et les réglages. ↑ ↓ pour choisir,
 // Entrée pour lancer, Échap pour fermer. Rien n'est envoyé à la tour en tapant.
 import { api, sait } from "./api.js";
-import { h, vider, icone, appliquerTheme, local, ctrl, annulerDerniereAction, dire } from "./ui.js";
+import { h, vider, icone, appliquerTheme, local, ctrl, annulerDerniereAction, dire, quand, dateCourte } from "./ui.js";
 
-const ORDRE = ["Aller à", "Actions", "Incubateur", "Listes", "Dossiers", "Conversations", "Réglages"];
+const ORDRE = ["Aller à", "Actions", "Tâches", "Incubateur", "Listes", "Dossiers", "Conversations", "Réglages"];
 const plier = (s) => String(s || "").normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+function versMsSimple(v) {
+  if (v == null || v === "") return null;
+  if (typeof v === "number" && Number.isFinite(v)) return v > 0 && v < 1e11 ? v * 1000 : v;
+  const t = Date.parse(String(v));
+  return Number.isFinite(t) ? t : null;
+}
+
+/**
+ * Construit les entrées de palette pour toutes les tâches actives connues
+ * (`/api/plan`, `/api/dashboard`, `/api/projets`), permettant d'ouvrir leur
+ * fiche dans le Studio ou de lancer un Focus / Domino 5 min en 1 Entrée.
+ */
+export function lignesTachesActives({ plan = null, dashboard = null, projets = null, contexte } = {}) {
+  const parId = new Map();
+  const enregistrer = (brut, projetDefaut = null) => {
+    if (!brut || typeof brut !== "object") return;
+    if (brut.type === "rdv" || brut.type === "evenement" || brut.fait === true) return;
+    const id = String(brut.tacheId ?? brut.id ?? "").trim();
+    if (!id) return;
+    const titre = String(brut.titre || brut.nom || "").trim();
+    if (!titre) return;
+    const projetBrut = brut.projet ?? brut.project ?? projetDefaut;
+    const projet = typeof projetBrut === "object" ? (projetBrut?.name || projetBrut?.nom || null) : (projetBrut || null);
+    const premierChunk = Array.isArray(brut.chunks) && brut.chunks.length ? brut.chunks[0] : (Array.isArray(brut.morceaux) && brut.morceaux.length ? brut.morceaux[0] : null);
+    const debut = versMsSimple(premierChunk?.scheduledStart ?? premierChunk?.debut ?? brut.debut ?? brut.scheduledStart);
+    const echeance = versMsSimple(brut.echeance ?? brut.deadline);
+    const duree = Number(brut.duree ?? brut.dureeMin ?? brut.duration ?? 0) || null;
+    const horaire = brut.horaire ?? brut.horaireId ?? null;
+
+    const ex = parId.get(id);
+    if (!ex) {
+      parId.set(id, { id, titre, projet, debut, echeance, duree, horaire });
+    } else {
+      if (!ex.projet && projet) ex.projet = projet;
+      if (ex.debut == null && debut != null) ex.debut = debut;
+      if (ex.echeance == null && echeance != null) ex.echeance = echeance;
+      if (!ex.duree && duree) ex.duree = duree;
+      if (!ex.horaire && horaire) ex.horaire = horaire;
+    }
+  };
+
+  for (const p of plan?.placements || []) enregistrer(p);
+  for (const np of plan?.nonPlacees || []) enregistrer(np);
+  for (const t of dashboard?.taches?.aujourdHui || []) enregistrer(t);
+  for (const t of dashboard?.taches?.aVenir || []) enregistrer(t);
+  for (const t of dashboard?.taches?.aFaire || []) enregistrer(t);
+  for (const it of dashboard?.journee?.items || []) enregistrer(it);
+  for (const af of dashboard?.journee?.aFaire || []) enregistrer(af);
+  for (const rt of dashboard?.journee?.retard?.items || []) enregistrer(rt);
+  for (const pr of projets?.projets || []) {
+    for (const t of pr.liste || []) enregistrer(t, pr.nom);
+  }
+
+  const out = [];
+  for (const t of parId.values()) {
+    const repereTemps = t.debut != null
+      ? quand(t.debut)
+      : (t.echeance != null ? `éch. ${dateCourte(t.echeance)}` : "Sans créneau");
+    const detailStudio = [t.projet, repereTemps].filter(Boolean).join(" · ");
+    const lancerDomino = () => import("./vues/focus.js").then((m) => m.ouvrirFocus({
+      tache: { id: t.id, titre: t.titre, projet: t.projet, horaire: t.horaire, duree: t.duree || 25 },
+      mode: "domino5",
+    }));
+    out.push({
+      groupe: "Tâches",
+      titre: t.titre,
+      icone: "coche",
+      detail: detailStudio || "Studio",
+      mots: `${t.projet || ""} ${t.horaire || ""} tache studio planning inspecter`,
+      faire: () => contexte?.aller?.(`plan/tache/${encodeURIComponent(t.id)}`),
+      faireSecondaire: lancerDomino,
+    });
+    out.push({
+      groupe: "Tâches",
+      titre: `Focus 5 min · ${t.titre}`,
+      icone: "domino",
+      detail: [t.projet, t.duree ? `${Math.round(t.duree)} min` : "Domino 5 min"].filter(Boolean).join(" · "),
+      mots: `${t.projet || ""} ${t.horaire || ""} focus domino 5 min demarrer concentration`,
+      penaliteTri: 0.5,
+      faire: lancerDomino,
+    });
+  }
+  return out;
+}
 
 export async function ouvrir({ contexte, vues, vueCourante }) {
   if (document.querySelector("dialog.palette")) return;
   const champ = h("input", {
     class: "champ",
     type: "text",
-    placeholder: "Aller à, Focus 5 min, soulager la semaine, noter, chercher un fil ou un réglage…",
+    placeholder: "Chercher une tâche, Focus 5 min, soulager la semaine, noter, un fil ou un réglage…",
     "aria-label": "Commande",
     role: "combobox",
     "aria-expanded": "true",
@@ -26,7 +111,7 @@ export async function ouvrir({ contexte, vues, vueCourante }) {
     class: "aide",
     style: { padding: "8px 16px", borderTop: "1px solid var(--filet)", display: "flex", justifyContent: "space-between", fontSize: "12px" },
   },
-  h("span", null, "↑↓ naviguer · Entrée exécuter · Échap fermer"),
+  h("span", null, "↑↓ naviguer · Entrée exécuter · Maj+Entrée Focus 5 min · Échap fermer"),
   h("span", { style: { fontFamily: "var(--mono)" } }, `${ctrl}+K`));
   const d = h("dialog", { class: "feuille palette", "aria-label": "Palette de commandes" }, h("div", { class: "palette-champ" }, champ), liste, pied);
   document.body.append(d);
@@ -97,11 +182,13 @@ export async function ouvrir({ contexte, vues, vueCourante }) {
     champ.setAttribute("aria-activedescendant", `palette-${choisi}`);
     liste.querySelector(`#palette-${choisi}`)?.scrollIntoView({ block: "nearest" });
   };
-  const lancer = (i) => {
+  const lancer = (i, { secondaire = false } = {}) => {
     const e = affiches[i];
     fermer();
-    if (e) e.faire();
-    else if (champ.value.trim()) contexte.noter(champ.value.trim());
+    if (e) {
+      if (secondaire && typeof e.faireSecondaire === "function") e.faireSecondaire();
+      else e.faire();
+    } else if (champ.value.trim()) contexte.noter(champ.value.trim());
   };
   champ.addEventListener("input", () => {
     choisi = 0;
@@ -118,13 +205,16 @@ export async function ouvrir({ contexte, vues, vueCourante }) {
       majChoix();
     } else if (e.key === "Enter") {
       e.preventDefault();
-      lancer(choisi);
+      lancer(choisi, { secondaire: e.shiftKey });
     }
   });
   dessiner();
 
-  // Ce qui se cherche par son nom : conversations, listes, dossiers, incubateur, réglages.
-  const [convs, listes, dossiers, incubateur, reglages] = await Promise.allSettled([
+  // Ce qui se cherche par son nom : tâches actives, conversations, listes, dossiers, incubateur, réglages.
+  const [planRes, dashRes, projRes, convs, listes, dossiers, incubateur, reglages] = await Promise.allSettled([
+    sait("plan-studio-v1") || sait("taches-remy-v1") ? api("/api/plan", { delai: 8000 }) : Promise.resolve(null),
+    api("/api/dashboard", { delai: 8000 }),
+    sait("projets-v1") ? api("/api/projets", { delai: 8000 }) : Promise.resolve(null),
     api("/api/conversations", { delai: 8000 }),
     api("/api/listes", { delai: 8000 }),
     api("/api/dossiers", { delai: 8000 }),
@@ -135,6 +225,12 @@ export async function ouvrir({ contexte, vues, vueCourante }) {
     }),
   ]);
   if (!d.isConnected) return;
+  elements.push(...lignesTachesActives({
+    plan: planRes.status === "fulfilled" ? planRes.value : null,
+    dashboard: dashRes.status === "fulfilled" ? dashRes.value : null,
+    projets: projRes.status === "fulfilled" ? projRes.value : null,
+    contexte,
+  }));
   if (convs.status === "fulfilled" && Array.isArray(convs.value)) {
     elements.push(...convs.value.slice(0, 200).map((c) => ({ groupe: "Conversations", titre: c.title || "Sans titre", icone: c.prive ? "cadenas" : "remy", faire: aller(`remy/${encodeURIComponent(c.id)}`) })));
   }
@@ -167,8 +263,8 @@ export function lignesDeBase({ contexte, vues, vueCourante = () => null, sait: c
   return [
     ...vues.map((v, i) => ({ groupe: "Aller à", titre: v.titre, icone: v.icone, detail: `${ctrl} ${i + 1}`, faire: aller(v.id) })),
     { groupe: "Actions", titre: "Noter quelque chose", icone: "plus", detail: "N", faire: () => contexte.noter() },
-    { groupe: "Actions", titre: "Premier domino (5 min)", icone: "domino", detail: "F", mots: "domino focus 5 minutes demarrer concentration", faire: () => import("./vues/focus.js").then((m) => m.lancerFocusRapide({ mode: "domino5", contexte })) },
-    { groupe: "Actions", titre: "Mode Focus plein écran", icone: "pleinEcran", mots: "focus minuteur concentration profond", faire: () => import("./vues/focus.js").then((m) => m.lancerFocusRapide({ mode: "focus", contexte })) },
+    { groupe: "Actions", titre: "Premier domino (5 min)", icone: "domino", detail: "F", mots: "domino focus 5 minutes demarrer concentration", faire: () => import("./vues/focus.js").then((m) => m.lancerFocusRapide({ mode: "domino5", contexte, vueCourante })) },
+    { groupe: "Actions", titre: "Mode Focus plein écran", icone: "pleinEcran", mots: "focus minuteur concentration profond", faire: () => import("./vues/focus.js").then((m) => m.lancerFocusRapide({ mode: "focus", contexte, vueCourante })) },
     { groupe: "Actions", titre: "Studio Planification · Semaine", icone: "studio", detail: "P", mots: "studio calendrier semaine planning", faire: aller("plan") },
     { groupe: "Actions", titre: "Studio Planification · 3 Jours", icone: "studio", mots: "studio calendrier 3 jours planning", faire: aller("plan/3jours") },
     { groupe: "Actions", titre: "Studio Planification · Jour", icone: "studio", mots: "studio calendrier jour frise", faire: aller("plan/jour") },
@@ -223,7 +319,8 @@ export function filtrer(elements, q) {
       const t = plier(`${e.titre} ${e.mots || ""}`);
       if (mots.length && !mots.every((m) => t.includes(m))) return null;
       const titre = plier(e.titre);
-      const score = !mots.length ? 0 : titre === plie ? 3 : titre.startsWith(mots[0]) ? 2 : t.includes(` ${mots[0]}`) ? 1 : 0;
+      const baseScore = !mots.length ? 0 : titre === plie ? 3 : titre.startsWith(mots[0]) ? 2 : t.includes(` ${mots[0]}`) ? 1 : 0;
+      const score = baseScore - (e.penaliteTri || 0);
       return { e, score };
     })
     .filter(Boolean)

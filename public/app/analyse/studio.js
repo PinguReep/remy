@@ -6,7 +6,7 @@ import { estRendezVous, finEffective, jourISO, heure, duree } from "./journee.js
 import { bornesJour, couloirs, dansLeJour, debutJourISO } from "./semaine.js";
 import { cleDomaine, DOMAINES_VIE } from "../couleurs.js";
 
-export const PX_PAR_HEURE = 56; // 14 px par quart d'heure : lisible et précis à la souris
+export const PX_PAR_HEURE = 72; // 18 px par quart d'heure : blocs 15 min nets et zéro collision verticale
 export const PAS_MINUTES = 15;
 
 export const HORAIRES_DEFAUT = [
@@ -80,6 +80,27 @@ export function minutesDepuisHeureTexte(texte) {
   return Math.min(24 * 60, Math.max(0, Number(m[1]) * 60 + Number(m[2])));
 }
 
+/** Nettoie un pourquoi qui annoncerait un déplacement à la même heure exacte (delta = 0). */
+function nettoyerPourquoi(pourquoiBrut, debutMs) {
+  if (!pourquoiBrut) return null;
+  const obj = typeof pourquoiBrut === "string"
+    ? { texte: pourquoiBrut }
+    : (typeof pourquoiBrut === "object" ? { ...pourquoiBrut } : null);
+  if (!obj || typeof obj.texte !== "string" || debutMs == null) return obj;
+  const m = /^Déplacée de\s+([^\s]+)\s+(\d{1,2}:\d{2})\s*:/i.exec(obj.texte.trim());
+  if (m) {
+    const hActuelle = heure(debutMs);
+    const jActuel = new Intl.DateTimeFormat("fr-FR", { weekday: "short" }).format(new Date(debutMs)).toLowerCase().replace(/\.$/, "");
+    const jAvant = m[1].toLowerCase().replace(/\.$/, "");
+    if (hActuelle === m[2] && jActuel === jAvant) {
+      const details = Array.isArray(obj.details) ? [...obj.details] : [];
+      obj.texte = details.shift() || "Placée au meilleur créneau disponible.";
+      obj.details = details;
+    }
+  }
+  return obj;
+}
+
 /** Normalise un bloc (placement du moteur, tâche Motion ou événement d'agenda). */
 export function normaliserBlocStudio(b, jourDefaut = null) {
   if (!b || typeof b !== "object") return null;
@@ -90,20 +111,23 @@ export function normaliserBlocStudio(b, jourDefaut = null) {
     fin = debut + Math.max(15, dureeMin || 30) * 60e3;
   }
   const rdv = b.type === "rdv" || b.type === "evenement" || b.fixe === true || estRendezVous(b);
-  const id = String(b.tacheId ?? b.id ?? `${b.titre || "bloc"}-${debut || 0}`);
+  const tacheId = String(b.tacheId ?? b.id ?? `${b.titre || "bloc"}-${debut || 0}`);
+  const id = String(b.id ?? tacheId);
   const morceau = b.morceau
     || (b.chunkIndex && b.chunkTotal > 1 ? { index: b.chunkIndex, total: b.chunkTotal } : null)
     || (Array.isArray(b.chunks) && b.chunks.length > 1 && b.chunk ? b.chunk : null);
+  const dureeCreneau = debut != null && fin != null ? Math.max(5, Math.round((fin - debut) / 60e3)) : null;
 
   return {
     ...b,
     id,
-    tacheId: String(b.tacheId ?? b.id ?? id),
+    tacheId,
     type: rdv ? "rdv" : (debut == null ? "sans-creneau" : "tache"),
     titre: b.titre || b.nom || b.summary || "Sans titre",
     debut,
     fin,
-    duree: dureeMin || (debut != null && fin != null ? Math.round((fin - debut) / 60e3) : 30),
+    duree: morceau && dureeCreneau ? dureeCreneau : (dureeMin || dureeCreneau || 30),
+    dureeTache: Number(b.dureeTache ?? dureeMin ?? 0) || dureeCreneau || 30,
     projet: b.projet ?? b.project?.name ?? null,
     horaire: b.horaire ?? b.horaireId ?? b.schedule ?? null,
     domaine: b.domaine || cleDomaine(b),
@@ -115,10 +139,57 @@ export function normaliserBlocStudio(b, jourDefaut = null) {
     margeMin: typeof b.margeMin === "number" ? b.margeMin : null,
     morceau,
     bloqueePar: Array.isArray(b.bloqueePar) ? b.bloqueePar : [],
-    pourquoi: typeof b.pourquoi === "string"
-      ? { texte: b.pourquoi }
-      : (b.pourquoi && typeof b.pourquoi === "object" ? b.pourquoi : null),
+    pourquoi: nettoyerPourquoi(b.pourquoi, debut),
   };
+}
+
+/**
+ * Éclate une tâche découpée en plusieurs `chunks` / `morceaux` en 1 bloc visuel
+ * distinct par morceau (1/2, 2/2…), chacun à ses vraies heures `scheduledStart..scheduledEnd`,
+ * tous rattachés au même `tacheId`.
+ */
+export function eclaterBlocsStudio(b, jourDefaut = null) {
+  if (!b || typeof b !== "object") return [];
+  const rdv = b.type === "rdv" || b.type === "evenement" || b.fixe === true || estRendezVous(b);
+  if (rdv || b.morceau || b.chunkIndex != null) {
+    const un = normaliserBlocStudio(b, jourDefaut);
+    return un ? [un] : [];
+  }
+  const bruts = Array.isArray(b.chunks) && b.chunks.length > 1
+    ? b.chunks
+    : (Array.isArray(b.morceaux) && b.morceaux.length > 1 ? b.morceaux : null);
+  if (!bruts) {
+    const un = normaliserBlocStudio(b, jourDefaut);
+    return un ? [un] : [];
+  }
+  const morceauxValides = bruts
+    .map((c) => {
+      const deb = versMs(c?.scheduledStart ?? c?.debut ?? c?.start, jourDefaut);
+      const fi = versMs(c?.scheduledEnd ?? c?.fin ?? c?.end, jourDefaut);
+      return deb != null && fi != null && fi > deb ? { debut: deb, fin: fi, index: c?.index ?? null } : null;
+    })
+    .filter(Boolean)
+    .sort((x, y) => x.debut - y.debut);
+
+  if (morceauxValides.length <= 1) {
+    const un = normaliserBlocStudio(b, jourDefaut);
+    return un ? [un] : [];
+  }
+  const tacheId = String(b.tacheId ?? b.id ?? `${b.titre || "bloc"}-${morceauxValides[0].debut}`);
+  const sommeMin = Math.round(morceauxValides.reduce((s, m) => s + (m.fin - m.debut), 0) / 60e3);
+  const dureeTache = Number(b.dureeMin ?? b.duree ?? b.duration ?? 0) || sommeMin;
+  const total = morceauxValides.length;
+
+  return morceauxValides.map((m, i) => normaliserBlocStudio({
+    ...b,
+    id: `${tacheId}#chunk-${i + 1}`,
+    tacheId,
+    debut: m.debut,
+    fin: m.fin,
+    dureeMin: Math.max(5, Math.round((m.fin - m.debut) / 60e3)),
+    dureeTache,
+    morceau: { index: m.index ?? (i + 1), total },
+  }, jourDefaut)).filter(Boolean);
 }
 
 const JOURS_EN_PAR_ISO = [
@@ -297,6 +368,8 @@ export function normaliserPlanStudio({ plan, semaine, dashboard, horaires, ancre
     charge: null,
   }]));
 
+  const estCoche = (b) => b.type === "tache" && (idsCoches.has(b.tacheId) || idsCoches.has(b.id));
+
   // 1. Base depuis /api/semaine (couvre les 7 prochains jours avec RDV + Motion/Rémy)
   for (const j of semaine?.jours || []) {
     const cible = parJour.get(j.jour);
@@ -305,9 +378,11 @@ export function normaliserPlanStudio({ plan, semaine, dashboard, horaires, ancre
     cible.echeances = (j.echeances || []).filter((t) => !idsCoches.has(String(t.id)));
     cible.charge = j.charge ? { ...j.charge } : null;
     for (const raw of j.items || []) {
-      const b = normaliserBlocStudio(raw, j.debut);
-      if (!b || (b.type === "tache" && idsCoches.has(b.id))) continue;
-      cible.items.push(b);
+      for (const b of eclaterBlocsStudio(raw, j.debut)) {
+        if (!b || estCoche(b)) continue;
+        if (b.debut != null && (b.debut >= cible.fin || finEffective(b) <= cible.debut)) continue;
+        cible.items.push(b);
+      }
     }
   }
 
@@ -328,14 +403,32 @@ export function normaliserPlanStudio({ plan, semaine, dashboard, horaires, ancre
         }
       }
       for (const t of dashboard.taches?.aujourdHui || []) {
-        const b = normaliserBlocStudio(t, colAuj.debut);
-        if (b && b.debut != null && !idsCoches.has(b.id)) colAuj.items.push(b);
+        for (const b of eclaterBlocsStudio(t, colAuj.debut)) {
+          if (b && b.debut != null && !estCoche(b) && b.debut < colAuj.fin && finEffective(b) > colAuj.debut) {
+            colAuj.items.push(b);
+          }
+        }
       }
     } else {
-      colAuj.items = colAuj.items.map((it) => {
-        const enrichi = metaParId.get(it.id) || metaParId.get(it.tacheId);
-        if (!enrichi) return it;
-        return normaliserBlocStudio({ ...it, ...enrichi, debut: it.debut, fin: it.fin }, colAuj.debut);
+      colAuj.items = colAuj.items.flatMap((it) => {
+        const enrichi = metaParId.get(it.tacheId) || metaParId.get(it.id);
+        if (!enrichi) return [it];
+        if (!it.morceau && Array.isArray(enrichi.chunks) && enrichi.chunks.length > 1) {
+          return eclaterBlocsStudio({ ...it, ...enrichi }, colAuj.debut)
+            .filter((b) => b.debut != null && b.debut < colAuj.fin && finEffective(b) > colAuj.debut);
+        }
+        const norm = normaliserBlocStudio({
+          ...enrichi,
+          ...it,
+          id: it.id,
+          tacheId: it.tacheId,
+          debut: it.debut,
+          fin: it.fin,
+          dureeMin: it.duree,
+          dureeTache: it.dureeTache ?? enrichi.duree,
+          morceau: it.morceau,
+        }, colAuj.debut);
+        return norm ? [norm] : [it];
       });
     }
   }
@@ -343,7 +436,7 @@ export function normaliserPlanStudio({ plan, semaine, dashboard, horaires, ancre
   // 3. Si /api/plan fournit `placements` (moteur cadence-moteur), il fait foi sur les tâches placées !
   if (Array.isArray(plan?.placements) && plan.placements.length > 0) {
     // Conserver les RDV fixes déjà présents par jour si `placements` ne contient que les tâches
-    const placementsNorm = plan.placements.map((p) => normaliserBlocStudio(p, p.jour || null)).filter(Boolean);
+    const placementsNorm = plan.placements.flatMap((p) => eclaterBlocsStudio(p, p.jour || null));
     const placementsOntRdv = placementsNorm.some((p) => p.type === "rdv");
 
     for (const col of parJour.values()) {
@@ -354,7 +447,7 @@ export function normaliserPlanStudio({ plan, semaine, dashboard, horaires, ancre
       }
     }
     for (const p of placementsNorm) {
-      if (p.debut == null || (p.type === "tache" && idsCoches.has(p.id))) continue;
+      if (p.debut == null || estCoche(p)) continue;
       const jIso = jourISO(p.debut);
       const col = parJour.get(jIso);
       if (col) col.items.push(p);
@@ -438,24 +531,28 @@ export function bornesHeuresStudio(jours) {
   return [Math.max(6, minH), Math.min(24, Math.max(maxH, minH + 8))];
 }
 
-/** Calcule la géométrie verticale et horizontale des blocs d'une colonne de jour. */
+/** Calcule la géométrie verticale et horizontale des blocs d'une colonne de jour (zéro chevauchement vertical sur blocs courts). */
 export function disposerColonneJour(jour, [h0, h1], pxParHeure = PX_PAR_HEURE) {
   const [d0, d1] = [jour.debut, jour.fin];
-  const decoupes = (jour.items || []).filter((e) => e.debut != null).map((e) => dansLeJour(e, [d0, d1]));
+  const valides = (jour.items || []).filter((e) => e.debut != null);
+  const decoupes = valides.map((e) => dansLeJour(e, [d0, d1]));
   const places = couloirs(decoupes);
   const pxMin = pxParHeure / 60;
 
   return decoupes.map((d, idx) => {
-    const source = jour.items[idx];
+    const source = valides[idx];
     const p = places.get(`${d.type}:${d.id}`) || { index: 0, total: 1 };
     const minDebut = (d.debut - d0) / 60e3;
-    const minFin = (finEffective(d) - d0) / 60e3;
-    const top = Math.max(0, (minDebut - h0 * 60) * pxMin);
-    const height = Math.max(26, (minFin - minDebut) * pxMin - 2);
+    const minFin = Math.max(minDebut + 5, (finEffective(d) - d0) / 60e3);
+    const topPx = Math.max(0, Math.round((minDebut - h0 * 60) * pxMin));
+    const basPx = Math.max(topPx + 8, Math.round((minFin - h0 * 60) * pxMin));
+    const ecart = basPx - topPx >= 10 ? 2 : 1;
+    const height = Math.max(6, basPx - topPx - ecart);
     return {
       bloc: source,
-      top: Math.round(top),
-      height: Math.round(height),
+      top: topPx,
+      height,
+      compact: height < 30,
       indexCouloir: p.index,
       totalCouloirs: p.total,
     };

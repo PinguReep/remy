@@ -29,7 +29,7 @@ function formaterChrono(sec) {
  * `tache` : { id, titre, projet, horaire, duree, debut, fin }
  * `mode` : "domino5" | "focus"
  */
-export async function ouvrirFocus({ tache, mode = "focus", minutes = null, apres, surTerminer } = {}) {
+export async function ouvrirFocus({ tache, mode = "focus", minutes = null, apres, surTerminer, enChargement = false } = {}) {
   if (dialogueOuvert) {
     dialogueOuvert.close();
     dialogueOuvert.remove();
@@ -37,27 +37,41 @@ export async function ouvrirFocus({ tache, mode = "focus", minutes = null, apres
   }
   clearInterval(intervalle);
 
+  let tacheActive = tache || { id: null, titre: "Concentration profonde" };
   const estDomino = mode === "domino5";
-  const dureeCibleMin = minutes ?? (estDomino ? 5 : Math.max(10, Math.min(90, Math.round(tache?.duree || 25))));
+  let dureeCibleMin = minutes ?? (estDomino ? 5 : Math.max(10, Math.min(90, Math.round(tacheActive?.duree || 25))));
   const debutMs = Date.now();
   let finCibleMs = debutMs + dureeCibleMin * 60e3;
   let totalPrevuMin = dureeCibleMin;
+  let prolongeeManuellement = false;
   let notifieFin = false;
   let enPause = false;
   let pauseDebut = 0;
 
-  if (sait("focus-domino-v1") && tache?.id) {
-    ecrire("/api/focus/demarrer", { tacheId: tache.id, mode: estDomino ? "domino5" : "focus", minutes: dureeCibleMin }).catch(() => {});
+  const idTacheInitial = tacheActive?.tacheId || tacheActive?.id || null;
+  if (!enChargement && sait("focus-domino-v1") && idTacheInitial) {
+    ecrire("/api/focus/demarrer", { tacheId: idTacheInitial, mode: estDomino ? "domino5" : "focus", minutes: dureeCibleMin }).catch(() => {});
   }
-  local.ecrire(CLE_SESSION_LOCALE, { tacheId: tache?.id || null, titre: tache?.titre || "Session Focus", mode, debutMs, finCibleMs, prevuMin: tache?.duree || dureeCibleMin });
+  local.ecrire(CLE_SESSION_LOCALE, {
+    tacheId: idTacheInitial,
+    titre: tacheActive?.titre || "Session Focus",
+    mode,
+    debutMs,
+    finCibleMs,
+    prevuMin: tacheActive?.duree || dureeCibleMin,
+  });
 
   const R = 100;
   const CIRC = 2 * Math.PI * R;
-  const couleur = couleurBloc(tache);
-  const dom = infoDomaine(tache?.horaire || tache?.categorieVie || tache?.projet);
+  const couleur = couleurBloc(tacheActive);
+  const domInit = infoDomaine(tacheActive?.horaire || tacheActive?.categorieVie || tacheActive?.projet);
 
   const chronoEl = h("div", { class: "focus-chrono" }, formaterChrono(dureeCibleMin * 60));
   const prevuReelEl = h("div", { class: "focus-prevu-reel" });
+  const titreEl = h("h2", { class: "focus-titre" }, enChargement ? "Préparation de ta session…" : (tacheActive?.titre || "Concentration profonde"));
+  const pourquoiZone = h("p", { class: "aide", hidden: !tacheActive?.pourquoi?.texte }, tacheActive?.pourquoi?.texte || "");
+  const domSlot = h("span", { class: "focus-domaine-slot" },
+    domInit ? h("span", { class: "puce-domaine", style: { "--domaine-couleur": domInit.couleur, "--domaine-fond": domInit.fond } }, icone(domInit.icone), domInit.libelle) : null);
   const encouragementEl = h("p", { class: "focus-encouragement" },
     estDomino
       ? "Premier domino : fais juste 5 minutes sans viser la perfection. Une fois lancé, l'élan fait le reste."
@@ -93,31 +107,33 @@ export async function ouvrirFocus({ tache, mode = "focus", minutes = null, apres
       dialogueOuvert.remove();
       dialogueOuvert = null;
     }
-    if (sait("focus-domino-v1")) {
-      await ecrire("/api/focus/terminer", { accomplie }).catch(() => {});
-    }
     const ecouleMin = Math.max(1, Math.round((Date.now() - debutMs) / 60e3));
+    if (sait("focus-domino-v1")) {
+      ecrire("/api/focus/terminer", { accomplie }).catch(() => {});
+    }
     if (accomplie && surTerminer) {
-      surTerminer();
+      await surTerminer(tacheActive);
     } else if (accomplie) {
-      dire(`« ${tache?.titre || "Session"} » terminée (${ecouleMin} min réelles).`, { genre: "succes" });
+      dire(`« ${tacheActive?.titre || "Session"} » terminée (${ecouleMin} min réelles).`, { genre: "succes" });
     } else {
       dire(`Session Focus refermée (${ecouleMin} min concentrées).`, { genre: "info" });
     }
     apres?.();
   };
 
-  const prolongerSession = async (ajoutMin) => {
+  const prolongerSession = (ajoutMin) => {
+    prolongeeManuellement = true;
     finCibleMs += ajoutMin * 60e3;
     totalPrevuMin += ajoutMin;
     notifieFin = false;
     const s = sessionFocusCourante();
     if (s) local.ecrire(CLE_SESSION_LOCALE, { ...s, finCibleMs });
-    if (sait("focus-domino-v1")) {
-      await ecrire("/api/focus/prolonger", { minutes: ajoutMin }).catch(() => {});
-    }
+    // Mise à jour optimiste immédiate du compteur sans attendre l'aller-retour réseau !
     majTick();
     dire(`+${ajoutMin} min ajoutées au Focus.`, { genre: "succes", duree: 2200 });
+    if (sait("focus-domino-v1")) {
+      ecrire("/api/focus/prolonger", { minutes: ajoutMin }).catch(() => {});
+    }
   };
 
   const btnPause = bouton("Pause", {
@@ -142,7 +158,7 @@ export async function ouvrirFocus({ tache, mode = "focus", minutes = null, apres
     const maintenant = Date.now();
     const resteSec = (finCibleMs - maintenant) / 1000;
     const ecouleMin = Math.max(0, Math.floor((maintenant - debutMs) / 60e3));
-    const estime = tache?.duree ? duree(tache.duree) : duree(totalPrevuMin);
+    const estime = tacheActive?.duree ? duree(tacheActive.duree) : duree(totalPrevuMin);
     chronoEl.textContent = formaterChrono(resteSec);
     prevuReelEl.textContent = resteSec >= 0
       ? `Prévu ${estime} · Écoulé ${ecouleMin} min · Fin ${heure(finCibleMs)}`
@@ -157,11 +173,12 @@ export async function ouvrirFocus({ tache, mode = "focus", minutes = null, apres
         ? "Bravo, les 5 minutes du premier domino sont faites ! Continue sur ta lancée ou marque la tâche terminée."
         : "Créneau Focus écoulé. Tu peux conclure maintenant ou prolonger de 15 minutes.";
       if (bureau.estBureau()) {
+        const vueRetour = (typeof location !== "undefined" ? location.hash.replace(/^#\/?/, "") : "") || "aujourdhui";
         bureau.notifier(
           estDomino ? "Premier domino (5 min) accompli" : "Session Focus terminée",
-          tache?.titre ? `« ${tache.titre} » — tu continues sur ta lancée ou tu termines ?` : "Beau travail d'attention.",
+          tacheActive?.titre ? `« ${tacheActive.titre} » — tu continues sur ta lancée ou tu termines ?` : "Beau travail d'attention.",
           `focus-fin@${debutMs}`,
-          "aujourdhui"
+          vueRetour
         ).catch(() => {});
       }
     }
@@ -171,10 +188,10 @@ export async function ouvrirFocus({ tache, mode = "focus", minutes = null, apres
     h("div", { class: "focus-corps" },
       h("div", { class: "focus-barre-haut" },
         h("span", { class: "focus-mode-pilule" }, icone(estDomino ? "domino" : "eclair"), estDomino ? "Premier domino · 5 min" : "Mode Focus"),
-        dom ? h("span", { class: "puce-domaine", style: { "--domaine-couleur": dom.couleur, "--domaine-fond": dom.fond } }, icone(dom.icone), dom.libelle) : null,
+        domSlot,
         h("button", { type: "button", class: "btn-fermer", "aria-label": "Quitter le mode Focus", onclick: () => fermerProprement(false) }, h("span", null, icone("fermer")))),
-      h("h2", { class: "focus-titre" }, tache?.titre || "Concentration profonde"),
-      tache?.pourquoi?.texte ? h("p", { class: "aide" }, tache.pourquoi.texte) : null,
+      titreEl,
+      pourquoiZone,
       h("div", { class: "focus-anneau-wrap" },
         svg,
         h("div", { class: "focus-centre" }, chronoEl, prevuReelEl)),
@@ -185,6 +202,40 @@ export async function ouvrirFocus({ tache, mode = "focus", minutes = null, apres
         bouton("+15 min", { classe: "papier", onclick: () => prolongerSession(15) }),
         btnPause,
         bouton("Quitter sans cocher", { classe: "texte", onclick: () => fermerProprement(false) }))));
+
+  d.associerTache = (nouvTache) => {
+    if (!d.isConnected || dialogueOuvert !== d || !nouvTache) return;
+    tacheActive = nouvTache;
+    titreEl.textContent = nouvTache.titre || "Concentration profonde";
+    if (nouvTache.pourquoi?.texte) {
+      pourquoiZone.textContent = nouvTache.pourquoi.texte;
+      pourquoiZone.hidden = false;
+    } else {
+      pourquoiZone.hidden = true;
+    }
+    const nouvDom = infoDomaine(nouvTache.horaire || nouvTache.categorieVie || nouvTache.projet);
+    vider(domSlot, nouvDom ? h("span", { class: "puce-domaine", style: { "--domaine-couleur": nouvDom.couleur, "--domaine-fond": nouvDom.fond } }, icone(nouvDom.icone), nouvDom.libelle) : null);
+    const nouvCoul = couleurBloc(nouvTache);
+    if (nouvCoul && !nouvCoul.startsWith("var(")) cercleProg.style.stroke = nouvCoul;
+    if (!estDomino && minutes == null && !prolongeeManuellement && nouvTache.duree) {
+      dureeCibleMin = Math.max(10, Math.min(90, Math.round(nouvTache.duree)));
+      totalPrevuMin = dureeCibleMin;
+      finCibleMs = debutMs + dureeCibleMin * 60e3;
+    }
+    const tid = nouvTache.tacheId || nouvTache.id || null;
+    local.ecrire(CLE_SESSION_LOCALE, {
+      tacheId: tid,
+      titre: nouvTache.titre || "Session Focus",
+      mode,
+      debutMs,
+      finCibleMs,
+      prevuMin: nouvTache.duree || totalPrevuMin,
+    });
+    if (sait("focus-domino-v1") && tid) {
+      ecrire("/api/focus/demarrer", { tacheId: tid, mode: estDomino ? "domino5" : "focus", minutes: totalPrevuMin }).catch(() => {});
+    }
+    majTick();
+  };
 
   d.addEventListener("cancel", (e) => {
     e.preventDefault();
@@ -200,17 +251,70 @@ export async function ouvrirFocus({ tache, mode = "focus", minutes = null, apres
   return d;
 }
 
-/** Raccourci global `F` ou commande Ctrl+K : lance un Premier domino 5 min sur la tâche courante du jour. */
-export async function lancerFocusRapide({ mode = "domino5", contexte } = {}) {
-  try {
-    const d = await api("/api/dashboard", { delai: 12000 });
-    const items = d?.journee?.items || [];
-    const m = Date.now();
-    const cible = items.find((x) => x.type === "tache" && !x.fait && (x.fin ?? x.debut + 1800e3) > m)
-      || (d?.journee?.aFaire || [])[0]
-      || { id: null, titre: "Session de concentration", duree: mode === "domino5" ? 5 : 25 };
-    return ouvrirFocus({ tache: cible, mode, apres: () => contexte?.aller?.("aujourdhui") });
-  } catch {
-    return ouvrirFocus({ tache: { id: null, titre: "Premier domino", duree: 5 }, mode });
+/** Raccourci global `F` ou commande Ctrl+K : ouvre l'overlay immédiatement (0 ms de silence) et reste sur la vue courante à la fermeture. */
+export async function lancerFocusRapide({ mode = "domino5", contexte, vueCourante } = {}) {
+  const existante = sessionFocusCourante();
+  const rafraichirVueCourante = () => {
+    // Revenir proprement à la vue où l'on se trouvait (ex. #/plan Studio) sans jamais forcer #/aujourdhui !
+    vueCourante?.()?.module?.actualiser?.();
+  };
+  const terminerTacheRapidement = async (cible) => {
+    const tid = cible?.tacheId || cible?.id;
+    if (!tid) {
+      dire("Session accomplie.", { genre: "succes" });
+      return;
+    }
+    try {
+      const r = await ecrire("/api/motion/apply", {
+        actions: [{ type: "terminer", id: tid, nom: cible.titre || "Tâche" }],
+        resume: `Terminée depuis Focus (${cible.titre || "Tâche"})`,
+      });
+      dire(`« ${cible.titre || "Tâche"} » terminée.`, {
+        genre: "succes",
+        action: r?.ledgerId ? {
+          libelle: "Annuler",
+          faire: async () => {
+            await ecrire("/api/motion/undo", { id: r.ledgerId }).catch(() => {});
+            rafraichirVueCourante();
+          },
+        } : null,
+      });
+    } catch {
+      dire(`« ${cible.titre || "Session"} » terminée.`, { genre: "succes" });
+    }
+  };
+
+  if (existante?.titre && existante?.tacheId) {
+    return ouvrirFocus({
+      tache: { id: existante.tacheId, titre: existante.titre, duree: existante.prevuMin || (mode === "domino5" ? 5 : 25) },
+      mode,
+      apres: rafraichirVueCourante,
+      surTerminer: terminerTacheRapidement,
+    });
   }
+
+  // Ouvre le Focus tout de suite sans attendre /api/dashboard !
+  const dlg = await ouvrirFocus({
+    tache: { id: null, titre: "Préparation de ta session…", duree: mode === "domino5" ? 5 : 25 },
+    mode,
+    enChargement: true,
+    apres: rafraichirVueCourante,
+    surTerminer: terminerTacheRapidement,
+  });
+
+  api("/api/dashboard", { delai: 12000 })
+    .then((d) => {
+      const items = d?.journee?.items || [];
+      const m = Date.now();
+      const cible = items.find((x) => x.type === "tache" && !x.fait && (x.fin ?? x.debut + 1800e3) > m)
+        || (d?.journee?.aFaire || [])[0]
+        || { id: null, titre: "Session de concentration", duree: mode === "domino5" ? 5 : 25 };
+      dlg?.associerTache?.(cible);
+    })
+    .catch(() => {
+      dlg?.associerTache?.({ id: null, titre: mode === "domino5" ? "Premier domino" : "Session de concentration", duree: mode === "domino5" ? 5 : 25 });
+    });
+
+  void contexte;
+  return dlg;
 }
