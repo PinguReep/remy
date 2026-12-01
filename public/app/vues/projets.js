@@ -33,8 +33,9 @@ let tri = null; // la feuille du tri des rappels (#/projets/rappels/tri l'ouvre 
 let hist = null; // l'historique affiché (filtre, pages)
 
 function vides() {
-  return { projets: null, erreurProjets: null, projetsLus: 0, dossiers: null, listes: null, rappels: null, etiquettes: null, incubateur: null, dashboard: null, conversations: null, arbre: null, erreurArbre: null };
+  return { projets: null, erreurProjets: null, projetsLus: 0, dossiers: null, listes: null, rappels: null, etiquettes: null, incubateur: null, dashboard: null, reglages: null, conversations: null, arbre: null, erreurArbre: null };
 }
+const enModeRemy = () => donnees.reglages?.sourceTaches === "remy" || donnees.dashboard?.systeme?.taches === "remy";
 
 export default {
   async monter(el, args, contexte) {
@@ -109,15 +110,17 @@ const ouvert = (type, id) => selection?.type === type && (selection.id || null) 
 
 async function charger({ discret = false } = {}) {
   const sinon = (capacite, chemin) => (sait(capacite) ? api(chemin) : Promise.resolve(null));
-  const [p, d, l, r, e, inc] = await Promise.allSettled([
+  const [p, d, l, r, e, inc, reg] = await Promise.allSettled([
     sinon("projets-v1", "/api/projets"),
     sinon("dossiers-v1", "/api/dossiers"),
     api("/api/listes"),
     api("/api/rappels"),
     sinon("etiquettes-v1", "/api/etiquettes"),
     sinon("incubateur-v1", "/api/incubateur"),
+    api("/api/reglages", { delai: 8000 }),
   ]);
   const erreurs = [p, d, l, r].filter((x) => x.status === "rejected").map((x) => x.reason);
+  if (reg.status === "fulfilled" && reg.value) donnees.reglages = reg.value;
   if (p.status === "fulfilled") {
     if (p.value) {
       donnees.projets = p.value;
@@ -210,13 +213,14 @@ function groupeMotion(ok) {
     occupe(b, () => charger({ discret: true }));
   } });
   let etat = null;
-  if (!sait("projets-v1") && !p) etat = h("p", { class: "aide" }, "Ta tour n'a pas encore la mise à jour qui lit tes projets Motion.");
+  const remyActif = enModeRemy();
+  if (!sait("projets-v1") && !p) etat = h("p", { class: "aide" }, "Ta tour n'a pas encore la mise à jour qui lit tes projets.");
   else if (err && err.nature !== "auth") etat = h("div", { class: "projets-etat" }, h("p", { class: "aide" }, p ? `${texteErreur(err)} Voici les derniers lus.` : texteErreur(err)), reessayer());
-  else if (p?.motion === false) etat = h("p", { class: "aide" }, "Motion n'est pas branché sur ta tour : tes projets s'afficheront ici dès qu'il le sera.");
+  else if (p?.motion === false) etat = h("p", { class: "aide" }, remyActif ? "Aucun projet actif." : "Motion n'est pas branché sur ta tour : tes projets s'afficheront ici dès qu'il le sera.");
   else if (!p) etat = squelette([0.7, 0.5]);
-  else if (!projets.length) etat = h("p", { class: "aide" }, "Aucun projet ouvert dans Motion.");
+  else if (!projets.length) etat = h("p", { class: "aide" }, remyActif ? "Aucun projet actif pour l'instant." : "Aucun projet ouvert dans Motion.");
   const dossiers = donnees.dossiers || [];
-  return h("div", { class: "groupe" }, h("h2", { class: "titre-section" }, "Projets Motion", projets.length ? h("span", { class: "compte" }, String(projets.length)) : null),
+  return h("div", { class: "groupe" }, h("h2", { class: "titre-section" }, remyActif ? "Projets actifs" : "Projets Motion", projets.length ? h("span", { class: "compte" }, String(projets.length)) : null),
     etat,
     p?.motion !== false ? projets.flatMap((x) => [ok(x.nom) ? element("motion", x.id, x.nom, null, {
       couleur: couleurProjet(x.nom),
@@ -264,7 +268,7 @@ function dessinerMaitre() {
       ok("Idées") ? element("dossier", "idees", idees?.nom || "Idées", idees?.notes?.filter((n) => !n.fait).length || null, { icone: "ampoule" }) : null,
       racines,
       donnees.dossiers && !C.enfants(dossiers, null).some((d) => d.id !== "idees")
-        ? h("p", { class: "aide projets-note" }, "Catégories, idées, sous-projets sans Motion : « Nouveau dossier » ici, ou « Projet » dans Noter.") : null));
+        ? h("p", { class: "aide projets-note" }, enModeRemy() ? "Catégories, idées, sous-projets : « Nouveau dossier » ici, ou « Projet » dans Noter." : "Catégories, idées, sous-projets sans Motion : « Nouveau dossier » ici, ou « Projet » dans Noter.") : null));
   }
   const listes = donnees.listes || [];
   groupes.push(h("div", { class: "groupe" }, h("h2", { class: "titre-section" }, "Listes"),
@@ -455,12 +459,13 @@ function detailMotion(id) {
     return vider(refs.detail, h("section", { class: "carte" }, squelette()));
   }
   const p = donnees.projets?.projets?.find((x) => x.id === id);
-  if (!p) return vider(refs.detail, h("section", { class: "carte" }, vide("Projet introuvable", "Il a peut-être été archivé dans Motion.")));
+  const remyActif = enModeRemy();
+  if (!p) return vider(refs.detail, h("section", { class: "carte" }, vide("Projet introuvable", remyActif ? "Il a peut-être été archivé." : "Il a peut-être été archivé dans Motion.")));
   const dossiers = donnees.dossiers || [];
   const sous = C.enfants(dossiers, `motion:${p.id}`);
   const taches = C.tachesHorsSousProjets(p, dossiers);
   const avecDossiers = sait("dossiers-v1");
-  vider(refs.detail, carteDetail("Projet Motion", p.nom, [
+  vider(refs.detail, carteDetail(remyActif ? "Projet actif" : "Projet Motion", p.nom, [
     bouton("En parler à Rémy", { classe: "papier petit", icone: "remy", titre: "Prépare la question dans une nouvelle conversation, sans l'envoyer", onclick: () => enParler(p) }),
     avecDossiers ? bouton("Sous-projet", { classe: "papier petit", icone: "plus", onclick: () => nouveauDossier(`motion:${p.id}`) }) : null],
   ficheDuNoeud(`motion:${p.id}`, p.nom),
@@ -473,9 +478,9 @@ function detailMotion(id) {
     titreSection("Sous-projets", sous.length),
     sous.length ? h("ul", { class: "liste" }, sous.map(ligneDossier)) : null,
     h("button", { type: "button", class: "btn texte projets-ajout", onclick: () => nouveauDossier(`motion:${p.id}`) }, icone("plus"), h("span", { class: "lib" }, "Nouveau sous-projet")),
-    h("p", { class: "aide" }, "Les sous-projets vivent dans Remy : l'API Motion n'a pas de hiérarchie."),
+    !remyActif ? h("p", { class: "aide" }, "Les sous-projets vivent dans Remy : l'API Motion n'a pas de hiérarchie.") : null,
   ] : null,
-  titreSection("Tâches Motion", taches.length),
+  titreSection(remyActif ? "Tâches actives" : "Tâches Motion", taches.length),
   taches.length ? h("ul", { class: "liste" }, taches.map((t) => ligneTacheMotion(t, p.nom, { noeud: `motion:${p.id}`, dans: null })))
     : vide(null, "Aucune tâche ouverte hors sous-projets.")));
 }
@@ -576,7 +581,7 @@ function ligneTacheRangee(t, d) {
 const actionsDossier = (d) => d.id === "idees" ? [] : [
   { libelle: "Nouveau sous-projet", icone: "plus", faire: () => nouveauDossier(d.id) },
   { libelle: "Renommer", icone: "crayon", faire: () => renommerDossier(d) },
-  C.peutAllerDansMotion(d) && sait("projets-v1") ? { libelle: "Aussi dans Motion…", icone: "pile", faire: () => aussiDansMotion(d) } : null,
+  !enModeRemy() && C.peutAllerDansMotion(d) && sait("projets-v1") ? { libelle: "Aussi dans Motion…", icone: "pile", faire: () => aussiDansMotion(d) } : null,
   { libelle: "Supprimer", icone: "corbeille", danger: true, faire: () => supprimerDossier(d) },
 ];
 
@@ -604,7 +609,7 @@ function detailDossier(id) {
   const parentNom = d.parent?.startsWith("motion:") ? donnees.projets?.projets?.find((p) => `motion:${p.id}` === d.parent)?.nom : donnees.dossiers.find((x) => x.id === d.parent)?.nom;
   const notes = [...(d.notes || [])].sort((a, b) => Number(a.fait) - Number(b.fait));
   const taches = C.tachesRangees(d, donnees.projets?.projets || [], journee());
-  const motionBtn = C.peutAllerDansMotion(d) && sait("projets-v1")
+  const motionBtn = !enModeRemy() && C.peutAllerDansMotion(d) && sait("projets-v1")
     ? bouton("Aussi dans Motion…", { classe: "papier petit", icone: "pile", titre: "Faire de ce dossier un projet Motion", onclick: (e) => aussiDansMotion(d, e.currentTarget) }) : null;
   vider(refs.detail, carteDetail(d.id === "idees" ? "Rien n'est planifié" : parentNom ? `Dans « ${parentNom} »` : d.projetMotion ? "Dossier, aussi dans Motion" : "Dossier", d.nom,
     d.id === "idees" ? null : [
@@ -795,23 +800,51 @@ function detailListes() {
   vider(refs.detail, carteDetail("Carnet", "Listes", [plus], tuiles));
 }
 
+const estListeVirtuelleV2 = (l) => Boolean(l?.id && String(l.id).startsWith("liste-") && sait("listes-v1"));
+const estArticleV2 = (l, e) => estListeVirtuelleV2(l) || Boolean(e?.id && String(e.id).startsWith("art-") && sait("listes-v1"));
+
+function decouperMultiArticles(brut) {
+  const viaGenre = articlesDe(brut);
+  if (viaGenre.length > 1) return viaGenre;
+  const morceaux = String(brut || "").split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+  return morceaux.length ? morceaux : [String(brut || "").trim()].filter(Boolean);
+}
+
 function detailListe(id) {
   if (!donnees.listes) return vider(refs.detail, h("section", { class: "carte" }, squelette()));
   const l = donnees.listes.find((x) => x.id === id);
   if (!l) return vider(refs.detail, h("section", { class: "carte" }, vide("Liste introuvable", "Elle a peut-être été supprimée.")));
-  const champ = h("input", { class: "champ", type: "text", placeholder: "Ajouter un article…", "aria-label": "Ajouter des articles (tomates, lait)" });
+  const champ = h("input", { class: "champ", type: "text", placeholder: "Ajouter un ou plusieurs articles (ex. : basilic, mozzarella, pâtes)…", "aria-label": "Ajouter des articles (tomates, lait)" });
   const ajouter = async () => {
     const brut = champ.value.trim();
     if (!brut) return champ.focus();
-    const textes = articlesDe(brut);
+    const textes = decouperMultiArticles(brut);
     const base = Math.max(-1, ...(l.elements || []).map((e) => e.ordre ?? -1)) + 1;
-    const nouveaux = (textes.length ? textes : [brut]).map((t, i) => ({ id: nouvelId(), texte: t.slice(0, 300), fait: false, ordre: base + i }));
+    const nouveaux = textes.map((t, i) => ({ id: nouvelId(), texte: t.slice(0, 300), fait: false, ordre: base + i }));
     try {
-      const r = await ecrire(`/api/listes/${seg(l.id)}/elements`, { elements: nouveaux });
+      let deja = [];
+      let crees = nouveaux;
+      if (estListeVirtuelleV2(l)) {
+        const r = await ecrire("/api/listes/articles", { articles: textes.map((t) => t.slice(0, 200)), texte: textes.join(", "), liste: l.nom || "Courses" });
+        deja = r?.dejaLa || [];
+        crees = r?.ajoutes || r?.articles || [];
+      } else {
+        try {
+          const r = await ecrire(`/api/listes/${seg(l.id)}/elements`, { elements: nouveaux });
+          deja = r?.dejaLa || [];
+          const ecartes = new Set(deja.map((x) => x.id));
+          crees = nouveaux.filter((x) => !ecartes.has(x.id));
+        } catch (err) {
+          if (err?.statut === 404 && sait("listes-v1")) {
+            const r = await ecrire("/api/listes/articles", { articles: textes.map((t) => t.slice(0, 200)), texte: textes.join(", "), liste: l.nom || "Courses" });
+            deja = r?.dejaLa || [];
+            crees = r?.ajoutes || r?.articles || [];
+          } else {
+            throw err;
+          }
+        }
+      }
       champ.value = "";
-      const deja = r?.dejaLa || [];
-      const ecartes = new Set(deja.map((x) => x.id));
-      const crees = nouveaux.filter((x) => !ecartes.has(x.id));
       await recharger();
       refs.detail.querySelector(".projets-ajout-article input")?.focus();
       // Déjà à prendre : dit, pas recréé ; « Annuler » ne retire que les nouveaux.
@@ -824,10 +857,11 @@ function detailListe(id) {
   const tri = (a, b) => (a.ordre ?? 0) - (b.ordre ?? 0);
   const aPrendre = (l.elements || []).filter((e) => !e.fait).sort(tri);
   const pris = (l.elements || []).filter((e) => e.fait).sort(tri);
+  const virtuelle = estListeVirtuelleV2(l);
   vider(refs.detail, carteDetail("Liste", l.nom, [
     pris.length ? bouton(`Retirer les pris (${pris.length})`, { classe: "papier petit", onclick: (e) => occupe(e.currentTarget, () => retirerPris(l, pris)) }) : null,
-    bouton("", { classe: "texte icone", icone: "crayon", etiquette: "Renommer la liste", titre: "Renommer", onclick: () => renommerListe(l) }),
-    bouton("", { classe: "texte icone", icone: "corbeille", etiquette: "Supprimer la liste", titre: "Supprimer", onclick: () => supprimerListe(l) })],
+    !virtuelle ? bouton("", { classe: "texte icone", icone: "crayon", etiquette: "Renommer la liste", titre: "Renommer", onclick: () => renommerListe(l) }) : null,
+    !virtuelle ? bouton("", { classe: "texte icone", icone: "corbeille", etiquette: "Supprimer la liste", titre: "Supprimer", onclick: () => supprimerListe(l) }) : null],
     !(l.elements || []).length ? h("p", { class: "vide" }, "Rien dans cette liste. Écris en bas : « tomates, lait » en ajoute deux.") : null,
     aPrendre.length ? h("ul", { class: "liste" }, aPrendre.map((e) => ligneArticle(l, e))) : null,
     pris.length ? [titreSection("Pris", pris.length), h("ul", { class: "liste" }, pris.map((e) => ligneArticle(l, e)))] : null,
@@ -836,7 +870,10 @@ function detailListe(id) {
 
 async function retirerArticles(l, articles) {
   try {
-    for (const a of articles) await supprimer(`/api/listes/${seg(l.id)}/elements/${seg(a.id)}`);
+    for (const a of articles) {
+      if (estArticleV2(l, a)) await supprimer(`/api/listes/articles/${seg(a.id)}`);
+      else await supprimer(`/api/listes/${seg(l.id)}/elements/${seg(a.id)}`);
+    }
   } catch (err) {
     direErreur(err, null, "Pas tout retiré");
   }
@@ -844,7 +881,11 @@ async function retirerArticles(l, articles) {
 }
 async function remettreArticles(l, articles, message) {
   try {
-    for (const lot of C.lots(articles, 100)) await ecrire(`/api/listes/${seg(l.id)}/elements`, { elements: lot.map((e) => ({ id: e.id, texte: e.texte, fait: Boolean(e.fait), ordre: e.ordre ?? 0 })) });
+    if (estListeVirtuelleV2(l)) {
+      await ecrire("/api/listes/articles", { articles: articles.map((e) => e.texte), texte: articles.map((e) => e.texte).join(", "), liste: l.nom || "Courses" });
+    } else {
+      for (const lot of C.lots(articles, 100)) await ecrire(`/api/listes/${seg(l.id)}/elements`, { elements: lot.map((e) => ({ id: e.id, texte: e.texte, fait: Boolean(e.fait), ordre: e.ordre ?? 0 })) });
+    }
     if (message) dire(message, { genre: "succes" });
   } catch (err) {
     direErreur(err, () => remettreArticles(l, articles, message), "Pas remis");
@@ -853,7 +894,11 @@ async function remettreArticles(l, articles, message) {
 }
 async function retirerPris(l, pris) {
   try {
-    await ecrire(`/api/listes/${seg(l.id)}/retirer`, { ids: pris.map((x) => x.id) });
+    if (estListeVirtuelleV2(l)) {
+      for (const x of pris) await supprimer(`/api/listes/articles/${seg(x.id)}`);
+    } else {
+      await ecrire(`/api/listes/${seg(l.id)}/retirer`, { ids: pris.map((x) => x.id) });
+    }
     dire(C.phraseCochesRetires(pris.length), { genre: "succes", action: { libelle: "Annuler", faire: () => remettreArticles(l, pris) } });
     recharger();
   } catch (err) {
@@ -867,7 +912,11 @@ function ligneArticle(l, e) {
     const fait = !e.fait;
     caseB.setAttribute("aria-checked", String(fait));
     try {
-      await remplacer(`/api/listes/${seg(l.id)}/elements/${seg(e.id)}`, { texte: e.texte, fait, ordre: e.ordre ?? 0 });
+      if (estArticleV2(l, e)) {
+        await api(`/api/listes/articles/${seg(e.id)}`, { methode: "PATCH", corps: { texte: e.texte, fait } });
+      } else {
+        await remplacer(`/api/listes/${seg(l.id)}/elements/${seg(e.id)}`, { texte: e.texte, fait, ordre: e.ordre ?? 0 });
+      }
       e.fait = fait;
       dessinerDetail();
       dessinerMaitre();
@@ -878,7 +927,11 @@ function ligneArticle(l, e) {
   });
   const retirer = (btn) => occupe(btn, async () => {
     try {
-      await supprimer(`/api/listes/${seg(l.id)}/elements/${seg(e.id)}`);
+      if (estArticleV2(l, e)) {
+        await supprimer(`/api/listes/articles/${seg(e.id)}`);
+      } else {
+        await supprimer(`/api/listes/${seg(l.id)}/elements/${seg(e.id)}`);
+      }
       l.elements = l.elements.filter((x) => x.id !== e.id);
       dessinerDetail();
       dessinerMaitre();
@@ -1154,7 +1207,7 @@ function dessinerHistorique() {
     corps = C.groupesHistorique(hist.entrees).map((g) => [titreSection(g.titre), h("ul", { class: "liste" }, g.entrees.map(ligneHistorique))]);
   }
   const suite = hist.suite && hist.entrees.length ? h("button", { type: "button", class: "btn texte large projets-plus-ancien", onclick: (e) => plusAncien(e.currentTarget) }, h("span", { class: "lib" }, "Plus ancien")) : null;
-  vider(refs.detail, carteDetail("Ce qui a été écrit dans Motion et l'agenda", "Historique", null, filtres, corps, suite));
+  vider(refs.detail, carteDetail(enModeRemy() ? "Ce qui a été écrit dans ton planning et ton agenda" : "Ce qui a été écrit dans Motion et l'agenda", "Historique", null, filtres, corps, suite));
 }
 
 // --- Ce que Rémy a compris (verrou-v1) ---

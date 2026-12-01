@@ -178,9 +178,18 @@ export async function ouvrirSoulager({ apres, contexte, modele = null } = {}) {
             classe: "papier petit",
             icone: "incubateur",
             onclick: (ev) => occupe(ev.currentTarget, async () => {
-              await ecrire("/api/incubateur", { titre: vt.titre, projet: vt.projet, depuisTacheId: vt.id }).catch(() => null);
+              const r = await ecrire("/api/incubateur", { titre: vt.titre, projet: vt.projet, depuisTacheId: vt.id }).catch(() => null);
               ligne.remove();
-              dire(`« ${vt.titre} » mise au chaud dans l'Incubateur.`, { genre: "succes" });
+              dire(`« ${vt.titre} » mise au chaud dans l'Incubateur.`, {
+                genre: "succes",
+                action: r?.ledgerId ? {
+                  libelle: "Annuler",
+                  faire: async () => {
+                    await ecrire("/api/motion/undo", { id: r.ledgerId }).catch(() => null);
+                    await apres?.();
+                  },
+                } : null,
+              });
               apres?.();
             }),
           }),
@@ -249,7 +258,7 @@ export default {
       idsCoches: cochees.ids(),
     });
 
-    async function charger({ frais = false, recalculer = false, ouvrirSoulagerApres = false } = {}) {
+    async function charger({ frais = false, recalculer = false, ouvrirSoulagerApres = false, tacheInitialeId = null } = {}) {
       etat.chargement = true;
       dessiner();
       try {
@@ -278,12 +287,53 @@ export default {
       } finally {
         if (!detruit) {
           etat.chargement = false;
-          dessiner();
+          if (tacheInitialeId) {
+            history.replaceState(null, "", etat.mode === "semaine" ? "#/plan" : `#/plan/${etat.mode}`);
+            ciblerTacheStudio(tacheInitialeId);
+          } else {
+            dessiner();
+          }
           if (ouvrirSoulagerApres) {
             history.replaceState(null, "", "#/plan");
             ouvrirSoulager({ apres: () => charger({ frais: true }), contexte, modele: modeleActuel() });
           }
         }
+      }
+    }
+
+    function ciblerTacheStudio(tacheId) {
+      if (!tacheId) return;
+      const idStr = String(tacheId);
+      // Si la tâche est placée hors de la fenêtre courante, recaler l'ancre sur son jour.
+      let m = modeleActuel();
+      let trouve = trouverBlocParTacheId(m, idStr);
+      if (!trouve && Array.isArray(etat.plan?.placements)) {
+        const p = etat.plan.placements.find((x) => String(x.tacheId ?? x.id) === idStr);
+        const deb = versMs(p?.chunks?.[0]?.scheduledStart ?? p?.chunks?.[0]?.debut ?? p?.debut);
+        if (deb != null) {
+          etat.ancreMs = deb;
+          m = modeleActuel();
+          trouve = trouverBlocParTacheId(m, idStr);
+        }
+      }
+      etat.selectionId = trouve ? `${trouve.bloc.type}:${trouve.bloc.id}` : `tache:${idStr}`;
+      dessiner();
+      if (trouve && window.matchMedia("(max-width: 920px)").matches) {
+        const b = trouve.bloc;
+        const fMob = feuille({
+          titre: b.titre,
+          sousTitre: b.debut != null ? `${heure(b.debut)} – ${heure(finEffective(b))}` : "Sans créneau",
+          contenu: construireTiroir(trouve, m),
+          surFermeture: () => { etat.selectionId = null; },
+        });
+        fMob.el.querySelector(".studio-tiroir")?.style.setProperty("box-shadow", "none");
+        fMob.el.querySelector(".studio-tiroir")?.style.setProperty("border", "0");
+        fMob.el.querySelector(".studio-tiroir")?.style.setProperty("padding", "0");
+        fMob.el.querySelector(".tiroir-tete")?.remove();
+      } else {
+        requestAnimationFrame(() => {
+          racine.querySelector(".studio-bloc.selectionne")?.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
       }
     }
 
@@ -311,15 +361,31 @@ export default {
       return `${fmt.format(d0)} – ${fmt.format(d1)}`;
     }
 
+    function trouverBlocParTacheId(modele, idStr) {
+      for (const j of modele.jours) {
+        for (const it of j.items) {
+          if (it.tacheId === idStr || it.id === idStr) return { bloc: it, jour: j };
+        }
+      }
+      for (const np of modele.nonPlacees) {
+        if (np.tacheId === idStr || np.id === idStr) return { bloc: np, jour: null };
+      }
+      return null;
+    }
+
     function trouverBlocSelectionne(modele) {
       if (!etat.selectionId) return null;
       for (const j of modele.jours) {
         for (const it of j.items) {
-          if (`${it.type}:${it.id}` === etat.selectionId) return { bloc: it, jour: j };
+          if (`${it.type}:${it.id}` === etat.selectionId || `${it.type}:${it.tacheId}` === etat.selectionId || it.tacheId === etat.selectionId) {
+            return { bloc: it, jour: j };
+          }
         }
       }
       for (const np of modele.nonPlacees) {
-        if (`${np.type}:${np.id}` === etat.selectionId || `tache:${np.id}` === etat.selectionId) return { bloc: np, jour: null };
+        if (`${np.type}:${np.id}` === etat.selectionId || `tache:${np.id}` === etat.selectionId || `tache:${np.tacheId}` === etat.selectionId || np.tacheId === etat.selectionId) {
+          return { bloc: np, jour: null };
+        }
       }
       return null;
     }
@@ -481,8 +547,10 @@ export default {
       const rdv = bloc.type === "rdv";
       const dom = domaineSur(bloc);
       const meta = metaEtatPlan(bloc.etatPlan, bloc.margeMin);
-      const pistes = etat.pistesCache.get(bloc.id) || null;
-      const blocRef = { id: bloc.tacheId || bloc.id, titre: bloc.titre };
+      const cleTache = bloc.tacheId || bloc.id;
+      const pistes = etat.pistesCache.get(cleTache) || null;
+      const blocRef = { id: cleTache, titre: bloc.titre };
+      const blocFocus = { ...bloc, id: cleTache, duree: bloc.dureeTache || bloc.duree || 25 };
 
       const fermer = () => {
         etat.selectionId = null;
@@ -511,7 +579,7 @@ export default {
             { code: "epingle-matin", libelle: "Épingler sur le premier créneau libre demain 09:00", gainMin: 180, actionProposee: { type: "epingleDemain9h" } },
             { code: "heures-sup", libelle: "Autoriser les heures d'appoint en soirée pour cette tâche", gainMin: 90, actionProposee: { type: "heuresSup" } },
           ];
-          etat.pistesCache.set(bloc.id, liste);
+          etat.pistesCache.set(cleTache, liste);
           dessiner();
         });
       };
@@ -520,7 +588,7 @@ export default {
         await occupe(btn, async () => {
           const act = p.actionProposee || {};
           if (act.type === "focus5" || p.code === "domino") {
-            ouvrirFocus({ tache: bloc, mode: "domino5", apres: () => charger({ frais: true }) });
+            ouvrirFocus({ tache: blocFocus, mode: "domino5", apres: () => charger({ frais: true }) });
             return;
           }
           if (act.type === "epingleDemain9h") {
@@ -583,7 +651,7 @@ export default {
           bouton(null, { classe: "texte icone", icone: "fermer", etiquette: "Fermer l'inspection", onclick: fermer })),
 
         bloc.debut != null ? h("p", { class: "aide", style: { fontFamily: "var(--mono)", fontVariantNumeric: "tabular-nums" } },
-          `${jourTitre(bloc.debut)} · ${heure(bloc.debut)} – ${heure(finEffective(bloc))} (${duree(bloc.duree || 30)})`) : h("p", { class: "aide" }, "Non placée sur un créneau horaire"),
+          `${jourTitre(bloc.debut)} · ${heure(bloc.debut)} – ${heure(finEffective(bloc))} (${duree(bloc.duree || 30)}${bloc.morceau && bloc.dureeTache && bloc.dureeTache !== bloc.duree ? ` · total ${duree(bloc.dureeTache)}` : ""})`) : h("p", { class: "aide" }, "Non placée sur un créneau horaire"),
 
         // Explication « Pourquoi ce créneau »
         h("div", { class: "tiroir-bloc-pourquoi" },
@@ -620,12 +688,12 @@ export default {
             bouton("Domino 5 min", {
               classe: "signal petit",
               icone: "domino",
-              onclick: () => ouvrirFocus({ tache: bloc, mode: "domino5", apres: () => charger({ frais: true }) }),
+              onclick: () => ouvrirFocus({ tache: blocFocus, mode: "domino5", apres: () => charger({ frais: true }) }),
             }),
             bouton("Focus", {
               classe: "papier petit",
               icone: "pleinEcran",
-              onclick: () => ouvrirFocus({ tache: bloc, mode: "focus", apres: () => charger({ frais: true }) }),
+              onclick: () => ouvrirFocus({ tache: blocFocus, mode: "focus", apres: () => charger({ frais: true }) }),
             }),
             bouton("Terminer", {
               classe: "papier petit",
@@ -667,7 +735,7 @@ export default {
             h("label", { class: "etiquette" }, "Durée prévue"),
             h("div", { class: "rangee", style: { flexWrap: "wrap", gap: "6px" } }, [15, 30, 45, 60, 90, 120].map((m) =>
               bouton(duree(m), {
-                classe: `${bloc.duree === m ? "plein" : "papier"} petit`,
+                classe: `${(bloc.dureeTache || bloc.duree) === m ? "plein" : "papier"} petit`,
                 onclick: () => lancerSimulationGeste("prolonger", bloc, {
                   debut: bloc.debut || Date.now(),
                   fin: (bloc.debut || Date.now()) + m * 60e3,
@@ -729,7 +797,7 @@ export default {
             if (!fantomeDom) fantomeDom = h("div", { class: "studio-fantome" });
             if (fantomeDom.parentElement !== colEl) colEl.append(fantomeDom);
             const topPx = ((cible.debut - modele.jours[cible.idxJour].debut) / 60e3 - h0 * 60) * (PX_PAR_HEURE / 60);
-            const hPx = Math.max(26, cible.dureeMin * (PX_PAR_HEURE / 60) - 2);
+            const hPx = Math.max(14, cible.dureeMin * (PX_PAR_HEURE / 60) - 2);
             fantomeDom.style.top = `${Math.round(topPx)}px`;
             fantomeDom.style.height = `${Math.round(hPx)}px`;
             fantomeDom.textContent = `${cible.libelle} · ${bloc.titre}`;
@@ -777,7 +845,7 @@ export default {
             });
             if (!cible) return;
             derniereCible = cible;
-            elBloc.style.height = `${Math.max(26, Math.round(cible.dureeMin * (PX_PAR_HEURE / 60) - 2))}px`;
+            elBloc.style.height = `${Math.max(14, Math.round(cible.dureeMin * (PX_PAR_HEURE / 60) - 2))}px`;
             const hSpan = elBloc.querySelector(".sb-heures");
             if (hSpan) hSpan.textContent = cible.libelle;
           };
@@ -1007,21 +1075,18 @@ export default {
         }
 
         if (nbJours <= 3) {
+          const minRequis = window.matchMedia("(max-width: 720px), (pointer: coarse)").matches ? 44 : 28;
           for (const libre of j.creneauxLibres.filter((c) => c.dureeMin >= 45)) {
             const top = ((libre.debut - j.debut) / 60e3 - h0 * 60) * (PX_PAR_HEURE / 60);
-            const haut = Math.min(34, libre.dureeMin * (PX_PAR_HEURE / 60) - 8);
-            if (top >= 0 && top + haut <= hauteurGrille && haut >= 22) {
+            const espaceDispo = libre.dureeMin * (PX_PAR_HEURE / 60) - 6;
+            const haut = Math.min(44, Math.round(espaceDispo));
+            if (top >= 0 && top + haut <= hauteurGrille && haut >= minRequis) {
               colJour.append(h("button", {
                 type: "button",
                 class: "frise-creneau-libre",
                 style: {
-                  position: "absolute",
-                  left: "6px",
-                  right: "6px",
-                  top: `${Math.round(top + 4)}px`,
-                  minHeight: `${Math.max(24, Math.round(haut))}px`,
-                  padding: "2px 8px",
-                  zIndex: "1",
+                  top: `${Math.round(top + 3)}px`,
+                  height: `${haut}px`,
                 },
                 title: `Créneau libre ${heure(libre.debut)} – ${heure(libre.fin)} (${duree(libre.dureeMin)}) · Cliquer pour placer un bloc`,
                 onclick: () => creerSurCreneau(libre.debut, Math.min(60, libre.dureeMin)),
@@ -1038,14 +1103,16 @@ export default {
           const b = disp.bloc;
           const rdv = b.type === "rdv";
           const cleSel = `${b.type}:${b.id}`;
-          const estSel = etat.selectionId === cleSel;
+          const memeTache = !rdv && selection?.bloc && selection.bloc.tacheId && selection.bloc.tacheId === b.tacheId;
+          const estSel = etat.selectionId === cleSel || (memeTache && selection.bloc.id === b.id);
           const couleur = couleurBloc(b);
           const poignee = !rdv ? h("span", { class: "poignee-duree", title: "Tirer pour ajuster la durée" }) : null;
 
           const elBloc = h("div", {
             role: "button",
             tabindex: "0",
-            class: `studio-bloc${rdv ? " rdv-fixe" : ""}${b.epingle ? " epingle" : ""}${b.etatPlan === "casse" ? " etat-casse" : ""}${estSel ? " selectionne" : ""}`,
+            dataset: { blocId: String(b.id), tacheId: String(b.tacheId || b.id) },
+            class: `studio-bloc${disp.compact ? " bloc-compact" : ""}${rdv ? " rdv-fixe" : ""}${b.epingle ? " epingle" : ""}${b.etatPlan === "casse" ? " etat-casse" : ""}${estSel ? " selectionne" : (memeTache ? " meme-tache" : "")}`,
             style: {
               top: `${disp.top}px`,
               height: `${disp.height}px`,
@@ -1181,6 +1248,12 @@ export default {
           ouvrirSoulager({ apres: () => charger({ frais: true }), contexte, modele: modeleActuel() });
           return;
         }
+        if (nouvArgs?.[0] === "tache" && nouvArgs?.[1]) {
+          const tid = decodeURIComponent(nouvArgs[1]);
+          history.replaceState(null, "", etat.mode === "semaine" ? "#/plan" : `#/plan/${etat.mode}`);
+          ciblerTacheStudio(tid);
+          return;
+        }
         etat.mode = modeDeArgs(nouvArgs);
         etat.simulation = null;
         dessiner();
@@ -1194,7 +1267,10 @@ export default {
       },
     };
 
-    await charger({ ouvrirSoulagerApres: args?.[0] === "soulager" });
+    await charger({
+      ouvrirSoulagerApres: args?.[0] === "soulager",
+      tacheInitialeId: args?.[0] === "tache" && args?.[1] ? decodeURIComponent(args[1]) : null,
+    });
   },
   suivre(args) {
     instanceCourante?.suivre(args);

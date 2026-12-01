@@ -217,3 +217,131 @@ test("contrats API moteur-serveur : autonomie (regles), bascule/reglages (.ics, 
   assert.doesNotMatch(studioSrc, /\/api\/plan\/soulager\/defaire/);
   assert.match(studioSrc, /ecrire\("\/api\/motion\/undo",\s*\{\s*id:\s*ledgerId\s*\}\)/);
 });
+
+test("RÉGRESSION Vague 3 : Studio éclate chaque chunk en bloc distinct rattaché au même tacheId et garantit 0 px de collision sur blocs 15 min", () => {
+  const jour = new Date(2026, 11, 1, 8, 0, 0).getTime();
+  const modele = ST.normaliserPlanStudio({
+    ancreMs: jour,
+    mode: "semaine",
+    plan: {
+      sourceTaches: "remy",
+      sourceAgenda: "remy",
+      placements: [
+        {
+          id: "t-webhooks",
+          titre: "Migrer webhooks Stripe",
+          projet: "SaaS Atelier",
+          horaire: "travail",
+          debut: new Date(2026, 11, 1, 9, 0).getTime(),
+          fin: new Date(2026, 11, 1, 15, 30).getTime(),
+          duree: 240,
+          chunks: [
+            { scheduledStart: new Date(2026, 11, 1, 9, 0).toISOString(), scheduledEnd: new Date(2026, 11, 1, 11, 30).toISOString() },
+            { scheduledStart: new Date(2026, 11, 1, 14, 0).toISOString(), scheduledEnd: new Date(2026, 11, 1, 15, 30).toISOString() },
+          ],
+        },
+        {
+          type: "rdv",
+          id: "rdv-midi",
+          titre: "Déjeuner client",
+          debut: new Date(2026, 11, 1, 12, 0).getTime(),
+          fin: new Date(2026, 11, 1, 13, 30).getTime(),
+          fixe: true,
+        },
+        { id: "c1", titre: "Tri rapide", debut: new Date(2026, 11, 1, 17, 0).getTime(), fin: new Date(2026, 11, 1, 17, 15).getTime(), duree: 15 },
+        { id: "c2", titre: "Commander visserie", debut: new Date(2026, 11, 1, 17, 15).getTime(), fin: new Date(2026, 11, 1, 17, 30).getTime(), duree: 15 },
+        { id: "c3", titre: "Relancer devis", debut: new Date(2026, 11, 1, 17, 30).getTime(), fin: new Date(2026, 11, 1, 17, 45).getTime(), duree: 15 },
+      ],
+    },
+  });
+
+  const itemsJour = modele.jours[0].items;
+  const morceauxWebhooks = itemsJour.filter((x) => x.tacheId === "t-webhooks");
+  assert.equal(morceauxWebhooks.length, 2, "2 blocs distincts au lieu d'un span géant de 6h30");
+  assert.deepEqual(morceauxWebhooks.map((m) => m.morceau), [{ index: 1, total: 2 }, { index: 2, total: 2 }]);
+  assert.equal(morceauxWebhooks[0].dureeTache, 240);
+
+  const disps = ST.disposerColonneJour(modele.jours[0], [8, 20], ST.PX_PAR_HEURE);
+  const dispRdv = disps.find((d) => d.bloc.id === "rdv-midi");
+  assert.equal(dispRdv.totalCouloirs, 1, "le RDV du milieu n'est plus écrasé en couloir étroit");
+
+  const courts = disps.filter((d) => ["c1", "c2", "c3"].includes(d.bloc.id)).sort((a, b) => a.top - b.top);
+  assert.equal(courts.length, 3);
+  for (let i = 0; i < courts.length; i++) {
+    assert.equal(courts[i].compact, true, "mode compact activé sur les blocs 15 min");
+    if (i + 1 < courts.length) {
+      assert.ok(courts[i].top + courts[i].height <= courts[i + 1].top - 2, `0 px de collision entre ${courts[i].bloc.id} et ${courts[i + 1].bloc.id}`);
+    }
+  }
+});
+
+test("RÉGRESSION Vague 3 : Palette Ctrl+K indexe toutes les tâches actives (Studio + Focus 5 min)", () => {
+  const routes = [];
+  const contexte = { aller: (r) => routes.push(r) };
+  const tachesPalette = P.lignesTachesActives({
+    contexte,
+    plan: {
+      placements: [
+        { id: "t-joint", titre: "Monter joint culasse Coupé", projet: "Restauration Coupé", debut: new Date(2026, 11, 4, 12, 30).getTime(), duree: 90 },
+        { id: "t-tarifs", titre: "Refondre grille tarifaire B2B", projet: "SaaS Atelier", debut: new Date(2026, 11, 2, 10, 0).getTime(), duree: 60 },
+      ],
+      nonPlacees: [{ id: "t-sans", titre: "Choisir cordes baryton", projet: "EP Studio" }],
+    },
+  });
+  const base = P.lignesDeBase({ contexte, vues: [{ id: "aujourdhui", titre: "Aujourd'hui", icone: "aujourdhui" }], sait: () => true });
+  const tout = [...base, ...tachesPalette];
+
+  const resJoint = P.filtrer(tout, "joint culasse");
+  assert.ok(resJoint.length >= 2);
+  assert.equal(resJoint[0].titre, "Monter joint culasse Coupé");
+  assert.match(resJoint[0].detail, /Restauration Coupé/);
+  resJoint[0].faire();
+  assert.deepEqual(routes, ["plan/tache/t-joint"]);
+
+  const resFocus = P.filtrer(tout, "focus grille tarifaire");
+  assert.equal(resFocus[0].titre, "Focus 5 min · Refondre grille tarifaire B2B");
+
+  // À vide, les tâches individuelles ne polluent pas la palette par défaut
+  assert.equal(P.filtrer(tout, "").some((e) => e.groupe === "Tâches"), false);
+});
+
+test("RÉGRESSION Vague 3 : Noter Spotlight V2 (RDV agenda Rémy + libellés 100 % Rémy) & résilience ViewTransition / Nouveautés / Mobile CSS", async () => {
+  const now = new Date(2026, 11, 1, 10, 0);
+  const apRdv = apercu("RDV ophtalmo jeudi 15h", { maintenant: now });
+  assert.equal(N.estCaptureRdvAgenda(apRdv, "RDV ophtalmo jeudi 15h", { agenda: true }), true);
+  assert.equal(N.libelleActionNoter(apRdv.genre, { sourceTaches: "remy", rdvAgenda: true }), "Créer le rendez-vous");
+  assert.match(N.phraseApercu(apRdv, "RDV ophtalmo jeudi 15h", { maintenant: now, agenda: true, sourceAgenda: "remy" }), /^Rendez-vous → Agenda de Rémy/);
+
+  const apTache = apercu("Préparer devis client Martin", { maintenant: now });
+  assert.equal(N.libelleActionNoter("tache", { sourceTaches: "remy" }), "Ajouter à Rémy");
+  assert.equal(N.phraseApercu(apTache, "Préparer devis client Martin", { maintenant: now, sourceTaches: "remy" }), "Tâche → Rémy lui trouvera un créneau");
+
+  // ViewTransition skippée ne provoque aucun rejet non capturé
+  const origDoc = globalThis.document;
+  globalThis.document = {
+    startViewTransition: (cb) => {
+      const done = Promise.resolve().then(cb);
+      return {
+        ready: Promise.reject(new Error("Transition was skipped")),
+        finished: Promise.reject(new Error("Transition was skipped")),
+        updateCallbackDone: done,
+      };
+    },
+  };
+  let appele = 0;
+  await UI.avecTransitionVue(() => { appele += 1; });
+  globalThis.document = origDoc;
+  assert.equal(appele, 1);
+
+  // Nouveautés : auLancement ne s'ouvre pas si l'utilisateur a déjà interagi
+  magasin.clear();
+  NV.auLancement({ sait: () => true, dejaInteragi: () => true });
+  assert.equal(NV.modele({ sait: () => true }).aMontrer().length > 0, true, "les nouveautés restent à découvrir sans avoir surgi par-dessus l'interaction");
+
+  // Mobile 430x932 : grille 5 colonnes .pas-dix et min-height 44px dans atelier.css
+  const racine = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const css = fs.readFileSync(path.join(racine, "public/app/atelier.css"), "utf8");
+  assert.match(css, /@media\s*\(max-width:\s*560px\)[\s\S]*?\.pas-dix\s*\{\s*grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /\.frise-creneau-libre\s*\{\s*min-height:\s*44px/);
+  assert.match(css, /\.bascule\s+input\s*\{[^}]*min-height:\s*44px/);
+});

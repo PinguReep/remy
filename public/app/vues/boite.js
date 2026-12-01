@@ -287,6 +287,9 @@ export function creerBoite(ctx, { relire } = {}) {
       sait("conversations-externes-v1") ? avecCle(h("a", { class: "btn texte petit boite-lien", href: "#/conversations", onclick: () => ouverte?.f.fermer() }, "Voir les conversations"), "conversations") : null);
   }
 
+  const enModeRemy = () => dashboard?.systeme?.taches === "remy" || lu.rituel?.sourceTaches === "remy";
+  const nomMoteurTaches = () => (enModeRemy() ? "Rémy" : "Motion");
+
   // --- Les menacées (CarteMenacee) ---
   function carteMenacee(m) {
     const a = m.action;
@@ -295,7 +298,7 @@ export function creerBoite(ctx, { relire } = {}) {
       repousser = avecCle(bouton(a.libelle || "Repousser l'échéance", { classe: "papier", icone: "horloge" }), `repousser:${m.id}`);
       repousser.addEventListener("click", () => occupe(repousser, async () => {
         const lib = repousser.querySelector(".lib");
-        if (lib) lib.textContent = "Envoi à Motion…";
+        if (lib) lib.textContent = enModeRemy() ? "Envoi…" : "Envoi à Motion…";
         await decaler({ type: "tache", id: m.id, titre: m.titre }, new Date(a.echeance), { apres: () => { relire?.(); lireRituel({ frais: true }); } });
         if (lib) lib.textContent = a.libelle || "Repousser l'échéance";
       }));
@@ -324,7 +327,9 @@ export function creerBoite(ctx, { relire } = {}) {
       intertitre(R.intertitreSujets(liste)),
       blocSujets(),
       h("div", { class: "boite-organiser" }, boutonOrganiser(),
-        h("p", { class: "aide" }, "Rémy (ton modèle local) prépare un plan : rien ne bouge dans Motion sans ton « Oui ».")),
+        h("p", { class: "aide" }, enModeRemy()
+          ? "Rémy prépare un plan : rien ne bouge dans ton planning sans ton « Oui »."
+          : "Rémy (ton modèle local) prépare un plan : rien ne bouge dans Motion sans ton « Oui ».")),
     ];
   }
   function dessinerFeuille() {
@@ -444,17 +449,17 @@ export function creerBoite(ctx, { relire } = {}) {
         lignesBloc.length ? h("ul", { class: "boite-bloc-liste" }, lignesBloc.map((t) => h("li", null, t))) : h("p", { class: "aide" }, videTexte));
       let pousser = null;
       if (reste.length) {
-        pousser = avecCle(bouton(bilan.pousse ? "Envoi à Motion…" : "Tout ce qui reste → demain", { classe: "plein", icone: "fleche" }), "pousser");
+        pousser = avecCle(bouton(bilan.pousse ? (enModeRemy() ? "Envoi…" : "Envoi à Motion…") : "Tout ce qui reste → demain", { classe: "plein", icone: "fleche" }), "pousser");
         pousser.disabled = bilan.pousse;
         pousser.addEventListener("click", () => toutADemain(soir));
       }
       ajouterA(section,
         h("p", { class: "carte-titre" }, soir.phrase || ""),
         soir.avertissement ? h("p", { class: "boite-avertissement" }, icone("alerte"), h("span", null, soir.avertissement)) : null,
-        bloc("Fait", "coche", (soir.fait || []).map((x) => (typeof x === "string" ? x : x?.titre)).filter(Boolean), "Rien coché dans Rémy aujourd'hui. Ce que tu as coché dans Motion n'apparaît pas ici."),
+        bloc("Fait", "coche", (soir.fait || []).map((x) => (typeof x === "string" ? x : x?.titre)).filter(Boolean), enModeRemy() ? "Rien coché dans Rémy aujourd'hui." : "Rien coché dans Rémy aujourd'hui. Ce que tu as coché dans Motion n'apparaît pas ici."),
         bloc("A glissé", "retour", (soir.glisse || []).map((x) => x.titre), "Rien n'a glissé de son créneau."),
         bloc("Reste pour aujourd'hui", "plateau", reste.map((x) => x.titre), R.videReste(bilan.poussees)),
-        pousser ? h("div", { class: "boite-pousser" }, pousser, h("p", { class: "aide" }, "Une seule écriture dans Motion, même heure demain. Annulable depuis le bandeau ou l'",
+        pousser ? h("div", { class: "boite-pousser" }, pousser, h("p", { class: "aide" }, `Une seule écriture dans ${nomMoteurTaches()}, même heure demain. Annulable depuis le bandeau ou l'`,
           historiqueConnu() ? h("a", { href: "#/projets/historique", onclick: () => ouverte?.f.fermer() }, "Historique") : "Historique", ".")) : null);
     }
     const jaugeDix = (cle, libelle) => {
@@ -536,7 +541,7 @@ export function creerBoite(ctx, { relire } = {}) {
       const r = await ecrire("/api/motion/apply", { actions, resume: "Bilan du soir : tout ce qui reste à demain", idCommande: nouvelId() }, { delai: 180000 });
       const b = R.bilanPoussee(r, reste);
       if (!b.reussies) {
-        dire(`Motion n'a rien déplacé : ${b.erreur || "raison inconnue"}. Réessaie.`, { genre: "erreur", action: { libelle: "Réessayer", faire: () => toutADemain(soir) } });
+        dire(`${nomMoteurTaches()} n'a rien déplacé : ${b.erreur || "raison inconnue"}. Réessaie.`, { genre: "erreur", action: { libelle: "Réessayer", faire: () => toutADemain(soir) } });
         return;
       }
       for (const id of b.ids) bilan.poussees.add(id);

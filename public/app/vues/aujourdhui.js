@@ -496,8 +496,8 @@ function zoneProlongationDirecte(e, j) {
   const zoneApercu = h("div", { class: "zone-sim-maintenant" });
   const options = [5, 15, 30];
 
-  const afficherApercu = async (min) => {
-    if (choixSimMaintenant?.id === e.id && choixSimMaintenant?.minutes === min) {
+  const afficherApercu = async (min, { defiler = true } = {}) => {
+    if (choixSimMaintenant?.id === e.id && choixSimMaintenant?.minutes === min && defiler) {
       choixSimMaintenant = null;
       dessinerMaintenant();
       return;
@@ -505,6 +505,9 @@ function zoneProlongationDirecte(e, j) {
     choixSimMaintenant = { id: e.id, minutes: min };
     boutons.forEach((b, i) => b.setAttribute("aria-pressed", String(options[i] === min)));
     vider(zoneApercu, h("div", { class: "apercu-simulation" }, squelette([0.7, 0.45])));
+    if (defiler) {
+      requestAnimationFrame(() => zoneApercu.scrollIntoView?.({ behavior: "smooth", block: "nearest" }));
+    }
     const sim = await simulerPlan({ action: "prolonger", tacheId: e.id, minutes: min }, j, eAvecDuree);
     if (!zoneApercu.isConnected || choixSimMaintenant?.minutes !== min) return;
     const casseFerme = sim?.tientEcheancesFermes === false || (sim?.risquesNouveaux || []).length > 0;
@@ -524,17 +527,20 @@ function zoneProlongationDirecte(e, j) {
           await prolonger(eAvecDuree, min, { apres });
         }) }),
         bouton("Annuler l'aperçu", { classe: "texte petit", onclick: () => { choixSimMaintenant = null; vider(zoneApercu); boutons.forEach((b) => b.setAttribute("aria-pressed", "false")); } }))));
+    if (defiler) {
+      requestAnimationFrame(() => zoneApercu.scrollIntoView?.({ behavior: "smooth", block: "nearest" }));
+    }
   };
 
   const boutons = options.map((min) => h("button", {
     type: "button",
     "aria-pressed": String(choixSimMaintenant?.id === e.id && choixSimMaintenant?.minutes === min),
     title: `Simuler +${min} minutes avant de valider`,
-    onclick: () => afficherApercu(min),
+    onclick: () => afficherApercu(min, { defiler: true }),
   }, `+${min}m`));
 
   if (choixSimMaintenant?.id === e.id) {
-    setTimeout(() => afficherApercu(choixSimMaintenant.minutes), 0);
+    setTimeout(() => afficherApercu(choixSimMaintenant.minutes, { defiler: false }), 0);
   }
 
   return [
@@ -717,18 +723,39 @@ function dessinerJournee() {
   }
 
   const debutJ = new Date(); debutJ.setHours(0, 0, 0, 0);
+  const finJMs = debutJ.getTime() + 24 * 3600e3;
+  // Si une tâche est découpée en plusieurs `chunks` autour d'un RDV, déplier chaque morceau du jour à ses vraies heures !
+  const itemsEclates = items.flatMap((e) => {
+    if (e.type === "rdv" || !Array.isArray(e.chunks) || e.chunks.length <= 1) return [e];
+    const morceauxValides = e.chunks
+      .map((c, idx) => {
+        const deb = typeof c?.debut === "number" ? c.debut : Date.parse(c?.scheduledStart || "");
+        const fi = typeof c?.fin === "number" ? c.fin : Date.parse(c?.scheduledEnd || "");
+        return Number.isFinite(deb) && Number.isFinite(fi) && fi > deb ? { debut: deb, fin: fi, index: idx } : null;
+      })
+      .filter(Boolean);
+    const duJour = morceauxValides.filter((c) => c.debut < finJMs && c.fin > debutJ.getTime());
+    if (!duJour.length) return [e];
+    return duJour.map((c) => ({
+      ...e,
+      debut: c.debut,
+      fin: c.fin,
+      chunkIndex: c.index,
+      chunksTotal: morceauxValides.length,
+    }));
+  });
   const minDe = (ms) => (ms - debutJ.getTime()) / 60e3;
-  const h0Jour = Math.max(0, Math.min(8 * 60, Math.floor(Math.min(...items.map((e) => minDe(e.debut))) / 60) * 60));
-  const h1Jour = Math.min(24 * 60, Math.max(20 * 60, Math.ceil(Math.max(...items.map((e) => minDe(finEffective(e)))) / 60) * 60));
+  const h0Jour = Math.max(0, Math.min(8 * 60, Math.floor(Math.min(...itemsEclates.map((e) => minDe(e.debut))) / 60) * 60));
+  const h1Jour = Math.min(24 * 60, Math.max(20 * 60, Math.ceil(Math.max(...itemsEclates.map((e) => minDe(finEffective(e)))) / 60) * 60));
   const mn0 = minDe(m);
   const h0Fen = Math.max(0, Math.floor((mn0 - 60) / 60) * 60);
   const h1Fen = Math.min(24 * 60, Math.ceil((mn0 + 7 * 60) / 60) * 60);
   const borne = !journeeEntiere && (h0Fen > h0Jour || h1Fen < h1Jour);
   const h0 = borne ? Math.max(h0Fen, Math.min(h0Jour, h1Fen - 60)) : h0Jour;
   const h1 = borne ? Math.min(h1Fen, h1Jour) : h1Jour;
-  const avant = items.filter((e) => minDe(finEffective(e)) <= h0).length;
-  const apresFen = items.filter((e) => minDe(e.debut) >= h1).length;
-  const visibles = items.filter((e) => minDe(finEffective(e)) > h0 && minDe(e.debut) < h1);
+  const avant = itemsEclates.filter((e) => minDe(finEffective(e)) <= h0).length;
+  const apresFen = itemsEclates.filter((e) => minDe(e.debut) >= h1).length;
+  const visibles = itemsEclates.filter((e) => minDe(finEffective(e)) > h0 && minDe(e.debut) < h1);
   const basculeJournee = (borne || journeeEntiere) && (avant || apresFen || journeeEntiere)
     ? bouton(journeeEntiere ? "Autour de maintenant" : `Toute la journée${avant + apresFen ? ` (${[avant ? `${avant} plus tôt` : null, apresFen ? `${apresFen} plus tard` : null].filter(Boolean).join(", ")})` : ""}`,
       { classe: "texte petit", icone: journeeEntiere ? "compresser" : "bas", onclick: () => { journeeEntiere = !journeeEntiere; dessinerJournee(); } })
@@ -738,7 +765,7 @@ function dessinerJournee() {
     return vider(zones.journee, carte, lienOrganiser());
   }
 
-  const PX = 1.55;
+  const PX = 1.6;
   const echelle = h("div", { class: "echelle", style: { height: `${(h1 - h0) * PX}px` } });
   for (let t = h0; t <= h1; t += 60) {
     const y = (t - h0) * PX;
@@ -795,8 +822,9 @@ function dessinerJournee() {
   for (const e of tries) {
     const debutVu = Math.max(minDe(e.debut), h0);
     const finVue = Math.min(minDe(finEffective(e)), h1);
-    const top = (debutVu - h0) * PX;
-    const haut = Math.max(46, (finVue - debutVu) * PX - 2);
+    const top = Math.round((debutVu - h0) * PX);
+    const bas = Math.max(top + 10, Math.round((finVue - h0) * PX));
+    const haut = Math.max(8, bas - top - 2);
     const { col, n } = places.get(e);
     ajouterA(echelle, blocFrise(e, { m, top, haut, col, n }));
   }
@@ -825,6 +853,7 @@ function blocFrise(e, { m, top, haut, col, n }) {
     caseB = h("button", { type: "button", class: "case", role: "checkbox", "aria-checked": String(Boolean(e.fait)), "aria-label": e.fait ? `« ${e.titre} » : faite` : `Marquer « ${e.titre} » comme faite`, title: e.fait ? "Pas encore terminée" : "Terminer", onclick: (ev) => { ev.stopPropagation(); marquerFaite(e, !e.fait, { maj: redessiner }); } });
   }
 
+  const compact = haut < 34;
   const classes = [
     "bloc",
     rdv ? "rdv" : "tache",
@@ -832,6 +861,7 @@ function blocFrise(e, { m, top, haut, col, n }) {
     epingle ? "epingle" : "",
     metaPlan ? `etat-${metaPlan.etat}` : "",
     haut < 50 ? "court" : "",
+    compact ? "bloc-compact" : "",
     e.fait ? "faite" : "",
     caseB ? "avec-case" : "",
   ].filter(Boolean).join(" ");
@@ -852,7 +882,7 @@ function blocFrise(e, { m, top, haut, col, n }) {
       h("span", { class: "tt" }, e.titre),
       morceau,
       metaPlan && metaPlan.etat !== "tient" ? h("span", { class: `badge-plan ${metaPlan.etat}` }, metaPlan.court) : null),
-    h("span", { class: "h" }, detail, metaPlan?.etat === "tient" ? " · ✓" : ""),
+    !compact ? h("span", { class: "h" }, detail, metaPlan?.etat === "tient" ? " · ✓" : "") : h("span", { class: "h h-compact" }, heure(e.debut)),
     e.pourquoi?.texte && haut >= 68 ? h("span", { class: "pourquoi-court" }, e.pourquoi.texte) : null,
     marques.length && haut >= 84 ? h("span", { class: "marques" }, e.bloquee ? icone("pause") : icone("alerte"), marques.join(" · ")) : null),
   caseB);

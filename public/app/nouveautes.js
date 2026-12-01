@@ -431,21 +431,49 @@ export async function revoir(e, m) {
 
 /**
  * Au lancement (main.js), une fois : les nouveautés présentables (à
- * découvrir, des deux dernières séries), jamais par-dessus une autre feuille
- * ni pendant une saisie (réessayé un peu plus tard, au plus quelques fois).
- * Chaque page affichée est notée (commencé, puis suivi).
+ * découvrir, des deux dernières séries), jamais par-dessus une autre feuille,
+ * ni pendant une saisie, ni à retardement si l'utilisateur a déjà interagi ou
+ * changé d'onglet / ouvert une sous-vue.
  */
-export function auLancement({ sait, essais = 6, attente = 20000 } = {}) {
+export function auLancement({ sait, essais = 6, attente = 20000, dejaInteragi = () => false, routeInitiale = null } = {}) {
   const m = modele({ sait });
+  const hashDepart = routeInitiale ?? (typeof location !== "undefined" ? location.hash : "");
+  let interagiIci = false;
+  const marquerInteraction = () => { interagiIci = true; };
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("pointerdown", marquerInteraction, { once: true, capture: true, passive: true });
+    window.addEventListener("keydown", marquerInteraction, { once: true, capture: true, passive: true });
+    window.addEventListener("hashchange", marquerInteraction, { once: true, passive: true });
+  }
+  const nettoyerEcouteurs = () => {
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("pointerdown", marquerInteraction, { capture: true });
+      window.removeEventListener("keydown", marquerInteraction, { capture: true });
+      window.removeEventListener("hashchange", marquerInteraction);
+    }
+  };
   const essayer = (reste) => {
-    const entrees = m.aMontrer();
-    if (!entrees.length) return;
-    const actif = document.activeElement;
-    const saisie = actif && (actif.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(actif.tagName) && actif.value));
-    if (document.querySelector("dialog[open]") || saisie || document.visibilityState !== "visible") {
-      if (reste > 0) setTimeout(() => essayer(reste - 1), attente);
+    // Si l'utilisateur a déjà cliqué, tapé au clavier ou changé d'onglet/sous-vue,
+    // ne jamais l'interrompre à retardement : les nouveautés attendront tranquillement.
+    const hashActuel = typeof location !== "undefined" ? location.hash : hashDepart;
+    const horsAccueilCalme = Boolean(hashActuel && !["#", "#/", "#/aujourdhui"].includes(hashActuel));
+    if (interagiIci || dejaInteragi() || hashActuel !== hashDepart || horsAccueilCalme) {
+      nettoyerEcouteurs();
       return;
     }
+    const entrees = m.aMontrer();
+    if (!entrees.length) {
+      nettoyerEcouteurs();
+      return;
+    }
+    const actif = typeof document !== "undefined" ? document.activeElement : null;
+    const saisie = actif && (actif.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(actif.tagName) && actif.value));
+    if (typeof document !== "undefined" && (document.querySelector("dialog[open]") || saisie || document.visibilityState !== "visible")) {
+      if (reste > 0) setTimeout(() => essayer(reste - 1), attente);
+      else nettoyerEcouteurs();
+      return;
+    }
+    nettoyerEcouteurs();
     ouvrirFeuille(entrees, { surPage: (i) => m.noter(entrees, i) }).then((atteinte) => m.noter(entrees, atteinte));
   };
   essayer(essais);

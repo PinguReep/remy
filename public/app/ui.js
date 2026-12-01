@@ -328,6 +328,11 @@ export function fermerFeuilles() {
   for (const fermer of [...feuillesOuvertes].reverse()) fermer();
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
 }
+
+/** Ferme les feuilles modales d'écran lors d'un changement d'onglet principal (sans couper une session Focus plein écran). */
+export function fermerFeuillesNavigation() {
+  for (const fermer of [...feuillesOuvertes].reverse()) fermer();
+}
 /**
  * Ouvre une feuille (dialog modale) : Échap ou la croix la ferment, le focus
  * y reste. `contenu` : élément(s) ; `pied` : boutons. Rend { el, fermer, fini }.
@@ -625,7 +630,10 @@ export function avecTransitionVue(faire) {
   if (typeof document === "undefined" || typeof document.startViewTransition !== "function") return faire();
   if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return faire();
   try {
-    return document.startViewTransition(() => faire());
+    const vt = document.startViewTransition(() => faire());
+    vt?.ready?.catch?.(() => {});
+    vt?.finished?.catch?.(() => {});
+    return vt?.updateCallbackDone ?? vt;
   } catch {
     return faire();
   }

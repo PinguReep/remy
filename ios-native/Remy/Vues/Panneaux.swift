@@ -817,8 +817,29 @@ struct JourneeEtendue: View {
             if e.estRendezVous { return true }
             return DomaineVie.depuis(horaire: e.horaire, projet: e.projet, etiquettes: e.etiquettes) == f
         }
-        let dessines = items.map { Self.dansLeJour($0, jour) }
-        let originaux: [String: ElementJour] = Dictionary(items.map { ($0.cle, $0) }, uniquingKeysWith: { a, _ in a })
+        var originauxMap: [String: ElementJour] = [:]
+        var indicesMorceau: [String: (Int, Int)] = [:]
+        let dessines: [ElementJour] = items.flatMap { e -> [ElementJour] in
+            if !e.estRendezVous, let morceaux = e.chunks, morceaux.count > 1 {
+                let valides = morceaux.filter { $0.fin > $0.debut }.sorted { $0.debut < $1.debut }
+                let duJour = valides.enumerated().filter { _, m in m.debut < jour.upperBound && m.fin > jour.lowerBound }
+                if !duJour.isEmpty {
+                    return duJour.map { idx, m in
+                        var copie = e
+                        copie.id = "\(e.id)#chunk-\(idx + 1)"
+                        copie.debut = min(max(m.debut, jour.lowerBound), jour.upperBound)
+                        copie.fin = max(copie.debut, min(m.fin, jour.upperBound))
+                        originauxMap[copie.cle] = e
+                        indicesMorceau[copie.cle] = (m.index ?? (idx + 1), valides.count)
+                        return copie
+                    }
+                }
+            }
+            let d = Self.dansLeJour(e, jour)
+            originauxMap[d.cle] = e
+            return [d]
+        }
+        let originaux = originauxMap
         let bornes = Self.heures(dessines, jour: jour)
         let premiere = bornes.0
         let derniere = bornes.1
@@ -884,8 +905,9 @@ struct JourneeEtendue: View {
                                 let e = originaux[d.cle] ?? d
                                 let p = places[d.cle] ?? Couloirs.Place(index: 0, total: 1)
                                 let l = largeur / CGFloat(p.total)
-                                bloc(e, hauteur: hauteur(d))
+                                bloc(e, morceau: indicesMorceau[d.cle], creneau: (d.debut, d.finEffective), hauteur: hauteur(d))
                                     .frame(width: l - 2, height: hauteur(d))
+                                    .clipped()
                                     .offset(x: 60 + l * CGFloat(p.index), y: y(d.debut, depuis: premiere))
                                     .onTapGesture { ouvrir(e) }
                                     .contextMenu {
@@ -987,18 +1009,20 @@ struct JourneeEtendue: View {
     }
 
     private func hauteur(_ e: ElementJour) -> CGFloat {
-        max(CGFloat((e.finEffective - e.debut) / 60_000) * echelle - 2, 20)
+        max(CGFloat((e.finEffective - e.debut) / 60_000) * echelle - 2, 12)
     }
 
     @ViewBuilder
-    private func bloc(_ e: ElementJour, hauteur h: CGFloat) -> some View {
+    private func bloc(_ e: ElementJour, morceau: (Int, Int)? = nil, creneau: (Millis, Millis)? = nil, hauteur h: CGFloat) -> some View {
         let couleur = e.estRendezVous
             ? Palette.encre2
             : (e.horaire != nil
                ? Palette.domaine(DomaineVie.depuis(horaire: e.horaire, projet: e.projet, etiquettes: e.etiquettes))
                : Palette.projet(e.projet))
         let passe = Jour.etat(e, maintenant: Date().millis) == .passe
-        let nbChunks = e.chunks?.count ?? 0
+        let infoMorceau = morceau ?? ((e.chunks?.count ?? 0) > 1 ? (e.chunks?.first?.index ?? 1, e.chunks?.count ?? 2) : nil)
+        let hDeb = creneau?.0 ?? e.debut
+        let hFin = creneau?.1 ?? e.finEffective
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 4) {
                 if e.estRendezVous {
@@ -1006,9 +1030,9 @@ struct JourneeEtendue: View {
                 } else if e.estEpingle {
                     Image(systemName: "pin.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Palette.signal)
                 }
-                Text(e.titre).font(Police.texte(12, .semibold)).lineLimit(1)
-                if nbChunks > 1 {
-                    Text("\(e.chunks?.first?.index ?? 1)/\(nbChunks)")
+                Text(e.titre).font(Police.texte(h < 22 ? 10.5 : 12, .semibold)).lineLimit(1)
+                if let m = infoMorceau, m.1 > 1 {
+                    Text("\(m.0)/\(m.1)")
                         .font(Police.mono(9, .semibold))
                         .foregroundStyle(Palette.encre2)
                 }
@@ -1018,14 +1042,14 @@ struct JourneeEtendue: View {
             }
             .foregroundStyle(Palette.encre)
             if h >= 38 {
-                Text("\(Format.heure(e.debut)) – \(Format.heure(e.finEffective))")
+                Text("\(Format.heure(hDeb)) – \(Format.heure(hFin))")
                     .font(Police.mono(11))
                     .foregroundStyle(Palette.encre2)
             }
         }
-        .padding(.leading, 10)
+        .padding(.leading, h < 22 ? 7 : 10)
         .padding(.trailing, 6)
-        .padding(.vertical, h >= 38 ? 6 : 2)
+        .padding(.vertical, h >= 38 ? 6 : (h < 22 ? 0 : 2))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(couleur.opacity(0.15), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(alignment: .leading) {
