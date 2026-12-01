@@ -75,7 +75,13 @@ private struct EnTete: View {
 
     var body: some View {
         TitreEcran(titre: Format.jourMois(maintenant), surTitre: Format.jourSemaine(maintenant)) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                if app.aTrancher.disponible && app.aTrancher.total > 0 {
+                    BoutonRond(symbole: "tray.2", libelle: "À trancher", pastille: app.aTrancher.total) {
+                        Haptique.leger()
+                        app.aTrancher.feuille = .aTrancher
+                    }
+                }
                 if app.historique.disponible {
                     BoutonRond(symbole: "clock.arrow.circlepath", libelle: "Historique des actions") {
                         Haptique.leger()
@@ -130,6 +136,34 @@ private struct Contenu: View {
             .carte()
             .padding(.horizontal, 16)
         } else {
+            // Alerte douce si > 3 projets actifs dispersent l'attention.
+            if (t.donnees?.systeme?.alerteDispersion == true) || ((t.donnees?.systeme?.projetsActifsCount ?? 0) > 3) {
+                let nb = t.donnees?.systeme?.projetsActifsCount ?? 4
+                Button {
+                    Haptique.selection()
+                    app.onglet = .projets
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "circle.hexagongrid")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Palette.attention)
+                        Text("\(nb) projets actifs en parallèle · garder 3 phares")
+                            .font(Police.texte(13, .semibold))
+                            .foregroundStyle(Palette.encre)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Palette.encre3)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(Palette.attention.opacity(0.10), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Palette.attention.opacity(0.28), lineWidth: 1))
+                }
+                .buttonStyle(Appui())
+                .padding(.horizontal, 16)
+            }
             // Quoi faire maintenant d'abord : le conseil du moment et la carte
             // « Maintenant », avec « Terminer », visibles sans défiler (parcours
             // P02, 25/10 : le build 37 les avait poussés sous le pli).
@@ -138,11 +172,19 @@ private struct Contenu: View {
             }
             CarteMaintenant(journee: j, maintenant: maintenant, demander: demander)
             // Juste en dessous, le rendez-vous quotidien (24/10) : l'échéance
-            // menacée, la proposition du briefing (une fois), le bilan le soir.
+            // menacée, le soulagement de semaine, la proposition du briefing, le bilan le soir.
+            let aCasse = (j?.items ?? []).contains { $0.etatPlan == "casse" }
             if let ms = t.donnees?.menacees, let m = ms.first {
                 CarteMenacee(m: m, autres: ms.count - 1, voirTout: { ui.briefingOuvert = true })
                     .padding(.horizontal, 16)
                     .id("menacee")
+                if app.studio.studioDisponible {
+                    BoutonSoulagerSemaine { ui.soulagerOuvert = true }
+                        .padding(.horizontal, 16)
+                }
+            } else if aCasse && app.studio.studioDisponible {
+                BoutonSoulagerSemaine { ui.soulagerOuvert = true }
+                    .padding(.horizontal, 16)
             }
             PropositionRituel()
             if app.rituel.disponible, !app.rituel.bilanRange, Format.calendrier.component(.hour, from: maintenant) >= 18 {
@@ -374,32 +416,51 @@ private struct CarteMaintenant: View {
                 demander(Brouillons.rendezVous(e), Fils.journee(Date()))
             }
         case .suivant(let e) where e.type == "tache" && peutCommencer:
-            // « Commencer » : la tâche passe en cours tout de suite, et
-            // l'activité en direct démarre (écran verrouillé, Dynamic Island).
-            entete(e.titre, projet: e.projet, etat: "À VENIR")
+            // « Commencer » ou « Domino 5 min » : la tâche passe en cours tout de suite,
+            // et l'activité en direct démarre (écran verrouillé, Dynamic Island).
+            entete(e.titre, projet: e.projet, horaire: e.horaire, etat: "À VENIR")
             detail(avenir(e))
+            if let pq = e.pourquoi?.texte, !pq.isEmpty {
+                motifPlan(pq)
+            }
             HStack(spacing: 10) {
                 BoutonA(titre: "Commencer", symbole: "play.fill") {
                     Haptique.leger()
                     Task { await app.tableau.commencer(id: e.id, titre: e.titre, duree: e.duree ?? e.dureeTotale) }
                 }
-                BoutonA(titre: "En parler", symbole: "bubble.left", principal: false) {
-                    demander(Brouillons.tache(e.titre), Fils.journee(Date()))
+                if app.studio.focusDisponible {
+                    BoutonA(titre: "Domino 5 min", symbole: "flame.fill", principal: false) {
+                        Haptique.moyen()
+                        Task { _ = await app.studio.demarrerFocus(pour: e, domino5: true) }
+                    }
+                } else {
+                    BoutonA(titre: "En parler", symbole: "bubble.left", principal: false) {
+                        demander(Brouillons.tache(e.titre), Fils.journee(Date()))
+                    }
                 }
             }
         case .suivant(let e):
-            entete(e.titre, projet: e.projet, etat: "À VENIR")
+            entete(e.titre, projet: e.projet, horaire: e.horaire, etat: "À VENIR")
             detail(avenir(e))
             BoutonA(titre: "En parler à Rémy", symbole: "bubble.left", principal: false) {
                 demander(e.estRendezVous ? Brouillons.rendezVous(e) : Brouillons.tache(e.titre), Fils.journee(Date()))
             }
         case .aFaire(let t, let total):
-            entete(t.titre, projet: t.projet, etat: "À FAIRE AUJOURD'HUI")
+            entete(t.titre, projet: t.projet, horaire: t.horaire, etat: "À FAIRE AUJOURD'HUI")
+            if let pq = t.pourquoi?.texte, !pq.isEmpty {
+                motifPlan(pq)
+            }
             if total > 1 { detail("et \(total - 1) autre\(total > 2 ? "s" : "") tâche\(total > 2 ? "s" : "") aujourd'hui") }
             HStack(spacing: 10) {
                 BoutonA(titre: "Terminer", symbole: "checkmark") { Cocher.tache(app, id: t.id, titre: t.titre, ui: ui) }
                     .accessibilityIdentifier("maintenant.terminer")
-                if peutCommencer {
+                if app.studio.focusDisponible {
+                    BoutonA(titre: "5 min", symbole: "flame.fill", principal: false) {
+                        Haptique.moyen()
+                        let el = ElementJour.sansCreneau(t, retard: false, maintenant: maintenant)
+                        Task { _ = await app.studio.demarrerFocus(pour: el, domino5: true) }
+                    }
+                } else if peutCommencer {
                     BoutonA(titre: "Commencer", symbole: "play.fill", principal: false) {
                         Haptique.leger()
                         Task { await app.tableau.commencer(id: t.id, titre: t.titre, duree: t.duree) }
@@ -446,36 +507,82 @@ private struct CarteMaintenant: View {
     /// Terminer et Gérer.
     @ViewBuilder
     private func tache(_ e: ElementJour) -> some View {
-        let reste = max(1, Int(((e.finEffective - maintenant.millis) / 60_000).rounded(.up)))
+        let ecartMs = e.finEffective - maintenant.millis
+        let depasseMin = ecartMs < 0 ? max(1, Int(((-ecartMs) / 60_000).rounded(.up))) : 0
+        let reste = max(1, Int((ecartMs / 60_000).rounded(.up)))
         let progression = (maintenant.millis - e.debut) / max(60_000, e.finEffective - e.debut)
-        HStack {
-            if let p = e.projet, !p.isEmpty { Puce(texte: p, couleur: Palette.projet(p)) }
-            Spacer()
-            MarqueEnCours()
+        let focus = app.studio.focusActif?.tacheId == e.id ? app.studio.focusActif : nil
+        let couleurBarre = e.horaire != nil
+            ? Palette.domaine(DomaineVie.depuis(horaire: e.horaire, projet: e.projet, etiquettes: e.etiquettes))
+            : Palette.projet(e.projet)
+
+        HStack(spacing: 8) {
+            if let h = e.horaire, !h.isEmpty {
+                BadgeDomaine(domaine: DomaineVie.depuis(horaire: h, projet: e.projet, etiquettes: e.etiquettes), compact: true)
+            } else if let p = e.projet, !p.isEmpty {
+                Puce(texte: p, couleur: Palette.projet(p))
+            }
+            if e.estEpingle || e.estSousTension {
+                BadgeEtatPlan(etat: e.etatPlan, epingle: e.estEpingle)
+            }
+            Spacer(minLength: 4)
+            if let focus {
+                HStack(spacing: 5) {
+                    Image(systemName: focus.estDomino ? "flame.fill" : "scope")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(focus.estDomino ? "DOMINO 5 MIN" : "FOCUS")
+                        .font(Police.mono(11, .semibold))
+                        .tracking(1.1)
+                }
+                .foregroundStyle(Palette.signal)
+            } else {
+                MarqueEnCours()
+            }
         }
         Text(e.titre)
             .font(Police.titre(26))
             .foregroundStyle(Palette.encre)
             .fixedSize(horizontal: false, vertical: true)
+        if let pq = e.pourquoi?.texte, !pq.isEmpty {
+            motifPlan(pq)
+        }
         if e.bloquee == true { MarqueBloquee(raison: e.raison, par: e.bloqueePar, projet: e.projetBloque) }
         if let d = Dependances.marqueDebloque(e.debloque) { MarqueDebloque(texte: d) }
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(reste < 60 ? "\(reste)" : Format.duree(minutes: reste))
-                .font(Police.titre(54))
-                .foregroundStyle(Palette.encre)
-                .contentTransition(.numericText())
-                .monospacedDigit()
-            Text(reste < 60 ? "min restantes" : "restantes")
-                .font(Police.texte(16, .medium))
-                .foregroundStyle(Palette.encre2)
-            Text("· sur \(Format.duree(minutes: e.dureeTotale))")
-                .font(Police.texte(16))
-                .foregroundStyle(Palette.encre3)
-                .lineLimit(1)
+        if depasseMin > 0 {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("+\(depasseMin)")
+                    .font(Police.titre(48))
+                    .foregroundStyle(Palette.attention)
+                    .contentTransition(.numericText())
+                    .monospacedDigit()
+                Text("min dépassées")
+                    .font(Police.texte(16, .semibold))
+                    .foregroundStyle(Palette.attention)
+                Text("· prévu \(Format.heure(e.finEffective))")
+                    .font(Police.texte(14))
+                    .foregroundStyle(Palette.encre3)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(reste < 60 ? "\(reste)" : Format.duree(minutes: reste))
+                    .font(Police.titre(54))
+                    .foregroundStyle(Palette.encre)
+                    .contentTransition(.numericText())
+                    .monospacedDigit()
+                Text(reste < 60 ? "min restantes" : "restantes")
+                    .font(Police.texte(16, .medium))
+                    .foregroundStyle(Palette.encre2)
+                Text("· sur \(Format.duree(minutes: e.dureeTotale))")
+                    .font(Police.texte(16))
+                    .foregroundStyle(Palette.encre3)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
         }
-        .accessibilityElement(children: .combine)
         VStack(spacing: 4) {
-            BarreTemps(progression: progression, couleur: Palette.projet(e.projet))
+            BarreTemps(progression: progression, depassementMin: depasseMin, couleur: couleurBarre)
             HStack {
                 Text(Format.heure(e.debut))
                 Spacer()
@@ -493,12 +600,69 @@ private struct CarteMaintenant: View {
             }
             .accessibilityIdentifier("maintenant.gerer")
         }
+        if app.studio.focusDisponible {
+            if focus != nil {
+                HStack(spacing: 8) {
+                    Button {
+                        Haptique.leger()
+                        Task { await app.studio.prolongerFocusActif(minutes: 15) }
+                    } label: {
+                        Label("+15 min Focus", systemImage: "plus")
+                            .font(Police.texte(13, .semibold))
+                            .foregroundStyle(Palette.encre)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Palette.fond2, in: Capsule())
+                    }
+                    .buttonStyle(Appui())
+                    Button {
+                        Haptique.leger()
+                        Task { await app.studio.terminerFocusActif(accomplie: false) }
+                    } label: {
+                        Label("Quitter Focus", systemImage: "pause")
+                            .font(Police.texte(13, .semibold))
+                            .foregroundStyle(Palette.encre2)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Palette.fond2, in: Capsule())
+                    }
+                    .buttonStyle(Appui())
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        Haptique.moyen()
+                        Task { _ = await app.studio.demarrerFocus(pour: e, domino5: true) }
+                    } label: {
+                        Label("Domino 5 min", systemImage: "flame.fill")
+                            .font(Police.texte(13, .semibold))
+                            .foregroundStyle(Palette.signal)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Palette.signal.opacity(0.11), in: Capsule())
+                    }
+                    .buttonStyle(Appui())
+                    Button {
+                        Haptique.moyen()
+                        Task { _ = await app.studio.demarrerFocus(pour: e, domino5: false) }
+                    } label: {
+                        Label("Mode Focus", systemImage: "scope")
+                            .font(Police.texte(13, .semibold))
+                            .foregroundStyle(Palette.encre)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Palette.fond2, in: Capsule())
+                    }
+                    .buttonStyle(Appui())
+                }
+            }
+        }
     }
 
     @ViewBuilder
-    private func entete(_ titre: String, projet: String?, etat: String) -> some View {
-        HStack {
-            if let p = projet, !p.isEmpty { Puce(texte: p, couleur: Palette.projet(p)) }
+    private func entete(_ titre: String, projet: String?, horaire: String? = nil, etat: String) -> some View {
+        HStack(spacing: 8) {
+            if let h = horaire, !h.isEmpty {
+                BadgeDomaine(domaine: DomaineVie.depuis(horaire: h, projet: projet), compact: true)
+            } else if let p = projet, !p.isEmpty {
+                Puce(texte: p, couleur: Palette.projet(p))
+            }
             Spacer()
             Text(etat).font(Police.mono(11, .semibold)).tracking(1.2).foregroundStyle(Palette.encre2)
         }
@@ -506,6 +670,18 @@ private struct CarteMaintenant: View {
             .font(Police.titre(26))
             .foregroundStyle(Palette.encre)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func motifPlan(_ texte: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "sparkle")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(Palette.signal)
+            Text(texte)
+                .font(Police.texte(13, .medium))
+                .foregroundStyle(Palette.encre2)
+                .lineLimit(1)
+        }
     }
 
     private func detail(_ t: String) -> some View {
@@ -636,7 +812,13 @@ private struct LigneSuite: View {
     var body: some View {
         let passe = etat == .passe
         let grise = (passe && e.estRendezVous) || e.fait == true
-        let couleur = e.estRendezVous ? Palette.encre2 : Palette.projet(e.projet)
+        let couleur = e.estRendezVous
+            ? Palette.encre2
+            : (e.horaire != nil
+               ? Palette.domaine(DomaineVie.depuis(horaire: e.horaire, projet: e.projet, etiquettes: e.etiquettes))
+               : Palette.projet(e.projet))
+        let hauteurMin = min(84, max(56, CGFloat(e.dureeTotale) * 0.58 + 38))
+        let nbChunks = e.chunks?.count ?? 0
         HStack(alignment: .center, spacing: 0) {
             Group {
                 HStack(alignment: .top, spacing: 12) {
@@ -645,26 +827,44 @@ private struct LigneSuite: View {
                         Text(Format.heure(e.finEffective)).font(Police.mono(12)).foregroundStyle(Palette.encre3)
                     }
                     .frame(width: 50, alignment: .trailing)
-                    RoundedRectangle(cornerRadius: 1.5)
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
                         .fill(couleur.opacity(grise ? 0.4 : 1))
-                        .frame(width: 3)
+                        .frame(width: 3.5)
                         .frame(maxHeight: .infinity)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             if e.estRendezVous {
                                 Image(systemName: "lock.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.encre2)
+                            } else if e.estEpingle {
+                                Image(systemName: "pin.fill").font(.system(size: 10, weight: .bold)).foregroundStyle(Palette.signal)
                             }
                             Text(e.titre)
                                 .font(Police.texte(16, etat == .encours ? .semibold : .medium))
                                 .foregroundStyle(grise ? Palette.encre3 : Palette.encre)
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
+                            if nbChunks > 1 {
+                                let idx = e.chunks?.first?.index ?? 1
+                                Text("\(idx)/\(nbChunks)")
+                                    .font(Police.mono(10, .semibold))
+                                    .foregroundStyle(Palette.encre2)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Palette.fond2, in: Capsule())
+                            }
                         }
                         let d = detail
                         if !d.isEmpty {
                             Text(d).font(Police.texte(13)).foregroundStyle(Palette.encre2).lineLimit(1)
                         }
-                        if e.retard == true && !passe { Risque(texte: "En retard") }
+                        if let pq = e.pourquoi?.texte, !pq.isEmpty, !passe {
+                            Text(pq).font(Police.texte(12)).foregroundStyle(Palette.encre3).lineLimit(1)
+                        }
+                        if (e.retard == true || e.etatPlan == "casse") && !passe {
+                            Risque(texte: e.etatPlan == "casse" ? "Échéance menacée" : "En retard")
+                        } else if e.etatPlan == "juste" && !passe {
+                            BadgeEtatPlan(etat: "juste")
+                        }
                         if e.bloquee == true { MarqueBloquee(raison: e.raison, par: e.bloqueePar, projet: e.projetBloque) }
                         if let d = Dependances.marqueDebloque(e.debloque) { MarqueDebloque(texte: d) }
                     }
@@ -691,7 +891,7 @@ private struct LigneSuite: View {
                 }
             }
         }
-        .frame(minHeight: 56)
+        .frame(minHeight: hauteurMin)
     }
 
     private var detail: String {
@@ -999,6 +1199,41 @@ private struct FaireConnaissance: View {
             .carte()
             .padding(.horizontal, 16)
         }
+    }
+}
+
+/// Accès direct au mode « Soulager ma semaine » quand une échéance ferme casse.
+private struct BoutonSoulagerSemaine: View {
+    let ouvrir: () -> Void
+
+    var body: some View {
+        Button {
+            Haptique.moyen()
+            ouvrir()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Palette.signal)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Soulager ma semaine")
+                        .font(Police.texte(15, .semibold))
+                        .foregroundStyle(Palette.encre)
+                    Text("Trois arbitrages A, B ou C prêts à valider au pouce.")
+                        .font(Police.texte(13))
+                        .foregroundStyle(Palette.encre2)
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.encre3)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .carte(rayon: 18)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Appui())
     }
 }
 

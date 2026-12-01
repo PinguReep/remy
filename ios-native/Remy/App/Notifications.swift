@@ -9,6 +9,7 @@ import RemyCore
 @MainActor
 enum Notifications {
     private static let prefixe = ActionRappel.prefixe
+    private static let prefixeAgenda = "rdv-agenda-"
 
     /// Les actions des rappels, déclarées à iOS une fois au lancement.
     static func declarerActions() {
@@ -49,13 +50,14 @@ enum Notifications {
     static let lieuxMax = 20
 
     /// Reprogramme ce qui doit sonner (iOS garde 64 notifications au plus) :
-    /// les rappels qui attendent un lieu, puis les sonneries les plus proches —
-    /// l'heure dite de chaque rappel et ses alertes (la veille, le matin, N h avant).
-    static func planifier(_ rappels: [Rappel]) async {
+    /// les rappels qui attendent un lieu, les prochains rendez-vous de l'agenda
+    /// Rémy, puis les sonneries de rappels les plus proches.
+    static func planifier(_ rappels: [Rappel], rendezVousAgenda: [ElementJour] = []) async {
         let centre = UNUserNotificationCenter.current()
         let r = await centre.notificationSettings()
         guard [.authorized, .provisional, .ephemeral].contains(r.authorizationStatus) else { return }
-        let anciens = await centre.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefixe) }
+        let anciens = await centre.pendingNotificationRequests().map(\.identifier)
+            .filter { $0.hasPrefix(prefixe) || $0.hasPrefix(prefixeAgenda) }
         centre.removePendingNotificationRequests(withIdentifiers: anciens)
         let maintenant = Date()
         // « En arrivant », « en partant » : iOS déclenche lui-même, app fermée,
@@ -73,13 +75,39 @@ enum Notifications {
                                                 trigger: UNLocationNotificationTrigger(region: region, repeats: true))
             try? await centre.add(requete)
         }
-        // La place du rendez-vous quotidien reste libre (54 au plus pour les rappels).
+        // Prochains rendez-vous de l'agenda (jusqu'à 12 dans le budget de 64, 15 min avant).
+        var vusRDV: Set<String> = []
+        let prochainsRDV = rendezVousAgenda
+            .filter { $0.estRendezVous && $0.fait != true && $0.debut.date > maintenant }
+            .sorted { $0.debut < $1.debut }
+            .filter { vusRDV.insert($0.id).inserted }
+            .prefix(12)
+        var nbRDV = 0
+        for rdv in prochainsRDV {
+            let quinzeAvant = rdv.debut.date.addingTimeInterval(-15 * 60)
+            let declenchement = quinzeAvant > maintenant ? quinzeAvant : rdv.debut.date
+            guard declenchement > maintenant else { continue }
+            let contenu = UNMutableNotificationContent()
+            contenu.title = rdv.titre
+            contenu.body = quinzeAvant > maintenant
+                ? "Dans 15 min (\(Format.heure(rdv.debut)))" + (rdv.lieu.map { $0.isEmpty ? "" : " · \($0)" } ?? "")
+                : "Maintenant (\(Format.heure(rdv.debut)))"
+            contenu.sound = .default
+            contenu.userInfo = ["lien": LienRemy.onglet(.aujourdhui).url.absoluteString]
+            contenu.threadIdentifier = "agenda"
+            let quand = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: declenchement)
+            let req = UNNotificationRequest(identifier: prefixeAgenda + rdv.id, content: contenu,
+                                            trigger: UNCalendarNotificationTrigger(dateMatching: quand, repeats: false))
+            try? await centre.add(req)
+            nbRDV += 1
+        }
+        // La place du rendez-vous quotidien (8) reste libre : 54 au total partagés entre lieux, RDV et rappels.
         var toutes: [(id: String, sonnerie: SonnerieRappel)] = []
         for rappel in rappels {
             for sonnerie in rappel.sonneries(apres: maintenant) { toutes.append((id: rappel.id, sonnerie: sonnerie)) }
         }
         toutes.sort { $0.sonnerie.date < $1.sonnerie.date }
-        for s in toutes.prefix(max(0, 54 - surPlace.count)) {
+        for s in toutes.prefix(max(0, 54 - surPlace.count - nbRDV)) {
             let quand = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: s.sonnerie.date)
             let contenu = contenuRappel(s.sonnerie.corps, alerte: !s.sonnerie.suffixe.isEmpty)
             let requete = UNNotificationRequest(identifier: prefixe + s.id + s.sonnerie.suffixe, content: contenu,
@@ -140,6 +168,10 @@ enum Notifications {
         let centre = UNUserNotificationCenter.current()
         centre.removePendingNotificationRequests(withIdentifiers: idsRituel)
         centre.removeDeliveredNotifications(withIdentifiers: idsRituel)
+        Task {
+            let idsRDV = await centre.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefixeAgenda) }
+            centre.removePendingNotificationRequests(withIdentifiers: idsRDV)
+        }
     }
 
     private static func ajouter(_ centre: UNUserNotificationCenter, id: String, titre: String, sousTitre: String?,
@@ -198,6 +230,12 @@ final class DelegueNotifications: NSObject, UNUserNotificationCenterDelegate {
         // Le rendez-vous quotidien : « matin » (Briefing) ou « soir » (Bilan).
         if let quoi = response.notification.request.content.userInfo["rituel"] as? String {
             Task { @MainActor in RouteRituel.partagee.demande = quoi }
+            completionHandler()
+            return
+        }
+        // Un rendez-vous de l'agenda : ouvre son lien profond remy://aujourdhui.
+        if let lien = response.notification.request.content.userInfo["lien"] as? String, let url = URL(string: lien) {
+            Task { @MainActor in _ = self.app?.ouvrir(url) }
             completionHandler()
             return
         }

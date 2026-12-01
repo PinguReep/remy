@@ -246,4 +246,14 @@ priorites.enregistrerPriorites([
   base.conversations.push(conv);
   fs.writeFileSync(fichier, JSON.stringify(base, null, 2));
 }
+// Pistes d'incubateur fictives si le module serveur est présent sur cette branche.
+try {
+  const incMod = await import("../../lib/incubateur.js");
+  const ajouter = incMod.ajouterIdee || incMod.creerIdee || incMod.ajouter;
+  if (typeof ajouter === "function") {
+    ajouter({ id: "inc-1", texte: "Série limitée bougies cèdre & figue pour l'hiver", domaine: "travail" });
+    ajouter({ id: "inc-2", texte: "Session acoustique filmée à l'atelier", domaine: "musique" });
+    ajouter({ id: "inc-3", texte: "Carnet d'adresses céramistes à Porto", domaine: "bonheur" });
+  }
+} catch {}
 console.log("seed ok");

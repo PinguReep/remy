@@ -26,6 +26,7 @@ public enum EcranReglages: String, CaseIterable, Sendable {
     case sourcesConversations
     case priorites
     case regles
+    case tachesAgenda
     case appareils
     case nouveautes
     case aTrancher
@@ -46,6 +47,7 @@ public enum EcranReglages: String, CaseIterable, Sendable {
         case .sourcesConversations: return "Sources des conversations"
         case .priorites: return "Ce qui compte"
         case .regles: return "Règles de Rémy"
+        case .tachesAgenda: return "Tes tâches et ton agenda"
         case .appareils: return "Appareils connectés"
         case .nouveautes: return "Nouveautés"
         case .aTrancher: return "À trancher"
@@ -400,6 +402,36 @@ public enum RechercheReglages {
                       symbole: "arrow.triangle.branch", ecran: .regles,
                       mots: ["règles", "règle", "automatisme", "automatique", "avant", "événement", "si alors", "routine"],
                       si: [.capacite("regles-v1")]),
+        EntreeReglage("tachesAgenda", "Tes tâches et ton agenda",
+                      sous: "Bascule Motion ou Google vers Rémy, horaires par domaine, calendrier .ics et autonomie.",
+                      symbole: "calendar.badge.checkmark", ecran: .tachesAgenda,
+                      mots: ["tâches", "agenda", "planification", "planificateur", "bascule", "reprendre", "horaires", "ics", "autonomie", "calendrier"],
+                      si: [.capacite("taches-remy-v1")]),
+        EntreeReglage("tachesAgenda.taches", "Source des tâches",
+                      sous: "Motion ou Rémy : choisis qui planifie tes tâches et reprends celles de Motion sans rien effacer.",
+                      symbole: "checklist", ecran: .tachesAgenda, ancre: "Source des tâches",
+                      mots: ["source", "bascule", "migration", "tâches", "reprendre", "défaire", "motion"],
+                      si: [.capacite("taches-remy-v1")]),
+        EntreeReglage("tachesAgenda.agenda", "Source de l'agenda",
+                      sous: "Google Calendar ou l'agenda de Rémy, avec relecture optionnelle de Google.",
+                      symbole: "calendar", ecran: .tachesAgenda, ancre: "Source de l'agenda",
+                      mots: ["source", "agenda", "calendrier", "bascule", "google calendar", "reprendre", "relire"],
+                      si: [.capacite("taches-remy-v1")]),
+        EntreeReglage("tachesAgenda.horaires", "Horaires par domaine",
+                      sous: "Travail, Terrain, Musique, Perso, Bonheur : tes plages de la semaine.",
+                      symbole: "clock.badge", ecran: .tachesAgenda, ancre: "Horaires par domaine",
+                      mots: ["horaires", "plages", "domaine", "domaines", "travail", "musique", "terrain", "perso", "bonheur", "créneaux"],
+                      si: [.capacite("taches-remy-v1")]),
+        EntreeReglage("tachesAgenda.ics", "Abonnement Calendrier (.ics)",
+                      sous: "Voir l'agenda et le plan de Rémy dans Calendrier Apple ou ailleurs.",
+                      symbole: "link.badge.plus", ecran: .tachesAgenda, ancre: "Abonnement Calendrier (.ics)",
+                      mots: ["ics", "ical", "abonnement", "calendrier apple", "flux", "clé"],
+                      si: [.capacite("taches-remy-v1")]),
+        EntreeReglage("tachesAgenda.autonomie", "Autonomie de Rémy",
+                      sous: "Ce que Rémy observe, propose ou organise seul, famille par famille.",
+                      symbole: "slider.horizontal.below.rectangle", ecran: .tachesAgenda, ancre: "Autonomie de Rémy",
+                      mots: ["autonomie", "initiative", "niveau", "observer", "organiser", "permissions"],
+                      si: [.capacite("taches-remy-v1")]),
         EntreeReglage("circuit.regles", "Vérifier les règles", sous: "Toutes les 3 h, sans IA : ton agenda et Motion relus.",
                       symbole: "arrow.triangle.2.circlepath", ancre: "Vérifier les règles",
                       mots: ["règles", "vérification", "automatique", "3 h", "agenda", "motion"],
@@ -418,6 +450,21 @@ public enum RechercheReglages {
                       symbole: "square.and.arrow.up", ecran: .nouveautes,
                       mots: ["partager", "partage", "feuille de partage", "capture d'écran", "image", "photo", "lien", "safari", "envoyer"],
                       tutoriel: "partage"),
+        EntreeReglage("tutoriel.studio", "Studio Calendrier et Avant / Après",
+                      sous: "Ta journée à l'échelle, la simulation et Soulager ma semaine.",
+                      symbole: "calendar.day.timeline.left", ecran: .nouveautes,
+                      mots: ["studio", "avant après", "simuler", "soulager", "échelle", "épingler"],
+                      si: [.capacite("plan-studio-v1")], tutoriel: "studio-plan"),
+        EntreeReglage("tutoriel.focus", "Premier domino 5 min et Mode Focus",
+                      sous: "Lancer l'élan en 5 minutes sans pression.",
+                      symbole: "flame", ecran: .nouveautes,
+                      mots: ["domino", "5 min", "cinq minutes", "élan", "concentration"],
+                      si: [.capacite("focus-domino-v1")], tutoriel: "focus-domino"),
+        EntreeReglage("tutoriel.incubateur", "L'Incubateur",
+                      sous: "Garder tes pistes au chaud hors du planning.",
+                      symbole: "lightbulb.max", ecran: .nouveautes,
+                      mots: ["incubateur", "incuber", "mûrir", "promouvoir"],
+                      si: [.capacite("incubateur-v1")], tutoriel: "incubateur-idees"),
         EntreeReglage("conversation-privee", "Conversation privée", sous: "Une conversation qui reste chez toi : comment l'ouvrir, ce qu'elle change.",
                       symbole: "lock", ecran: .nouveautes,
                       mots: ["privée", "privé", "cadenas", "confidentiel", "secret", "conversation", "intime"],

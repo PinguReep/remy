@@ -34,13 +34,19 @@ public struct CaptureFigee: Codable, Equatable, Sendable {
     public var parent: String?
     /// Le nom de cet endroit, pour la liste d'attente.
     public var nomParent: String?
+    /// Horaire nommé (« travail », « musique »…) et nature d'échéance (« ferme » | « souple »).
+    public var horaire: String?
+    public var echeanceType: String?
 
-    public init(genre: Genre, texte: String, echeance: Date? = nil, parent: String? = nil, nomParent: String? = nil) {
+    public init(genre: Genre, texte: String, echeance: Date? = nil, parent: String? = nil, nomParent: String? = nil,
+                horaire: String? = nil, echeanceType: String? = nil) {
         self.genre = genre
         self.texte = texte
         self.echeance = echeance
         self.parent = parent
         self.nomParent = nomParent
+        self.horaire = horaire
+        self.echeanceType = echeanceType
     }
 
     public var libelle: String {
@@ -410,19 +416,22 @@ extension TableauModel {
     private func ecrire(_ c: CaptureFigee, id: String, court: Bool) async throws -> CaptureEcrite {
         switch c.genre {
         case .tache:
+            let chezRemy = donnees?.systeme?.estTachesRemy == true
+            let cible = chezRemy ? "Rémy" : "Motion"
             let p = Proposition(source: "motion", resume: "Noté depuis l'app", actions: [
-                ActionProposee(type: "creer", nom: c.texte, echeance: c.echeance.map { Format.isoAvecFuseau($0) }),
+                ActionProposee(type: "creer", nom: c.texte, echeance: c.echeance.map { Format.isoAvecFuseau($0) },
+                               horaire: c.horaire, echeance_type: c.echeanceType),
             ])
             let r = try await api.appliquer(p, convId: nil, index: nil, idCommande: id,
                                             delai: court ? Self.delaiCourt : DelaisMotion.ecriture, rejouer: !court)
             let res = r.results?.first
             if r.toutDejaLa {
                 // Déjà là n'est pas un échec (24/10).
-                return .faite(phrase: "Déjà dans Motion : « \(c.texte) ».", envoye: "Envoyé : « \(c.texte) » était déjà dans Motion.", annuler: nil)
+                return .faite(phrase: "Déjà dans \(cible) : « \(c.texte) ».", envoye: "Envoyé : « \(c.texte) » était déjà dans \(cible).", annuler: nil)
             }
             if (r.echecs ?? 0) > 0 || res?.ok == false {
                 // Motion en quota, en panne ou lent : rien n'est écrit, elle repartira.
-                if res?.passager == true { return .passagere(res?.erreur ?? "Motion indisponible") }
+                if res?.passager == true { return .passagere(res?.erreur ?? "\(cible) indisponible") }
                 return .refusee(res?.erreur ?? "raison inconnue")
             }
             var annuler: (@MainActor () -> Void)?
@@ -432,7 +441,7 @@ extension TableauModel {
                         guard let self else { return }
                         do {
                             let a = try await self.api.annuler(Proposition(source: "motion", resume: nil, actions: [], ledgerId: ledger))
-                            self.app?.dire(a.ok == false ? "Impossible de retirer « \(c.texte) » de Motion." : "Retirée de Motion : « \(c.texte) ».")
+                            self.app?.dire(a.ok == false ? "Impossible de retirer « \(c.texte) » de \(cible)." : "Retirée de \(cible) : « \(c.texte) ».")
                             await self.apresGeste()
                         } catch {
                             self.app?.signaler(error)
@@ -449,10 +458,17 @@ extension TableauModel {
                 $0 < Date() ? " — son échéance (\(Format.echeanceLongue($0))) était déjà passée : elle y est en retard."
                             : ", à faire d'ici \(Format.echeanceLongue($0))."
             }
-            return .faite(phrase: "Ajoutée à Motion : « \(c.texte) »" + (quand ?? ". Il lui trouve un créneau."),
-                          envoye: "Envoyé : « \(c.texte) » est dans Motion" + (quand ?? "."),
+            return .faite(phrase: "Ajoutée à \(cible) : « \(c.texte) »" + (quand ?? ". Il lui trouve un créneau."),
+                          envoye: "Envoyé : « \(c.texte) » est dans \(cible)" + (quand ?? "."),
                           annuler: annuler)
         case .idee:
+            if app?.serveur?.sait("incubateur-v1") == true {
+                let idee = try await api.creerIdeeIncubateur(texte: String(c.texte.prefix(500)), id: id, domaine: c.horaire)
+                await app?.incubateur.charger()
+                return .faite(phrase: "Gardée dans l'Incubateur : rien n'est planifié.",
+                              envoye: "Envoyé : « \(CaptureFigee.court(c.texte)) » est dans l'Incubateur.",
+                              annuler: { [weak self] in Task { await self?.app?.incubateur.supprimer(idee) } })
+            }
             let org = app?.organisation
             if org?.dossiers.contains(where: { $0.id == "idees" }) != true {
                 // Lu d'abord : un dossier « Idées » renommé ou déplacé ne se réécrit pas.
@@ -483,17 +499,17 @@ extension TableauModel {
 }
 
 extension AppModel {
-    /// Le « + », genre Idée : gardée dans « Idées » (Projets), rien n'est
-    /// planifié. Sans réseau, elle attend sur l'iPhone.
+    /// Le « + », genre Idée : gardée dans l'Incubateur ou dans « Idées » (Projets),
+    /// rien n'est planifié. Sans réseau, elle attend sur l'iPhone.
     @discardableResult
-    public func noterIdee(_ texte: String) async -> Bool {
+    public func noterIdee(_ texte: String, domaine: String? = nil) async -> Bool {
         let t = texte.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return false }
-        guard organisation.dossiersDisponibles else {
+        guard organisation.dossiersDisponibles || serveur?.sait("incubateur-v1") == true else {
             dire("Les Idées arriveront avec la mise à jour de ta tour.")
             return false
         }
-        return await tableau.noter(CaptureFigee(genre: .idee, texte: String(t.prefix(500))))
+        return await tableau.noter(CaptureFigee(genre: .idee, texte: String(t.prefix(500)), horaire: domaine))
     }
 
     /// Le « + », genre Projet : un dossier dans Remy (pas de projet Motion),

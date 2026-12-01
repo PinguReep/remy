@@ -358,7 +358,28 @@ public enum GenreCapture: String, CaseIterable, Sendable {
             return (!d.heureDite || d.limite) && (actionClaire(t) || actionClaire(d.reste)) ? .tache : .rappel
         }
         if articles(t).count >= 2 { return .liste }
+        if estArticleCoursesCourt(t) { return .liste }
         return actionClaire(t) ? .tache : parDefaut
+    }
+
+    /// Un mot seul ou préfixé (« tomates », « lait », « courses : tomates ») qui
+    /// désigne clairement un achat du quotidien va droit dans Courses.
+    static let articlesCoursesUnMot: Set<String> = [
+        "tomates", "tomate", "lait", "pain", "oeufs", "beurre", "cafe", "fromage", "pates", "riz", "huile",
+        "pommes", "pomme", "bananes", "banane", "yaourts", "yaourt", "lessive", "savon", "dentifrice",
+        "ampoules", "ampoule", "piles", "farine", "sucre", "sel", "poivre", "citrons", "citron", "oignons",
+        "oignon", "ail", "poulet", "poisson", "eau", "eponges", "eponge", "chocolat", "creme", "salade",
+        "carottes", "courgettes", "avocats", "avocat", "confiture", "miel", "biscuits", "sopalin", "mouchoirs",
+    ]
+
+    public static func estArticleCoursesCourt(_ texte: String) -> Bool {
+        let plie = texte.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "fr_FR"))
+            .replacingOccurrences(of: "œ", with: "oe")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if plie.range(of: #"^(?:courses?|liste(?:\s+de\s+courses)?)\s*:\s*\S+"#, options: .regularExpression) != nil {
+            return true
+        }
+        return articlesCoursesUnMot.contains(plie)
     }
 
     /// Le texte d'une tâche ou d'un rappel noté avec une date. La phrase sans
@@ -434,7 +455,9 @@ public enum GenreCapture: String, CaseIterable, Sendable {
     /// « tomates, lait et œufs » → trois articles. Un morceau de plus de cinq
     /// mots n'est pas un article : ce n'est pas une liste.
     public static func articles(_ texte: String) -> [String] {
-        let morceaux = texte
+        let sansPrefixe = texte.replacingOccurrences(of: #"(?i)^(?:courses?|liste(?:\s+de\s+courses)?)\s*:\s*"#,
+                                                     with: "", options: .regularExpression)
+        let morceaux = sansPrefixe
             .replacingOccurrences(of: "\n", with: ",")
             .replacingOccurrences(of: #"\s+et\s+(?=[^,]*$)"#, with: ",", options: .regularExpression)
             .split(separator: ",")

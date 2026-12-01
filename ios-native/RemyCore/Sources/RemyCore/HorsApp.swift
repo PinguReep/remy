@@ -151,37 +151,42 @@ public struct ActiviteTache: Codable, Hashable, Sendable {
     public var id: String
     public var titre: String
     public var projet: String?
+    public var horaire: String?
 
     public struct Etat: Codable, Hashable, Sendable {
         public var debut: Date
         public var fin: Date
-        /// La durée Motion (minutes), pour « +15 min » (valeur absolue envoyée).
+        /// La durée Motion/Rémy (minutes), pour « +15 min » (valeur absolue envoyée).
         public var duree: Int?
         /// « Fait » s'affiche juste avant que l'activité se ferme.
         public var terminee: Bool
         /// Une phrase brève : « +15 min », « Pas de réseau… ». nil : rien.
         public var message: String?
+        /// Mode actif (« focus », « domino5 », ou nil pour la tâche en cours ordinaire).
+        public var mode: String?
 
-        public init(debut: Date, fin: Date, duree: Int?, terminee: Bool = false, message: String? = nil) {
+        public init(debut: Date, fin: Date, duree: Int?, terminee: Bool = false, message: String? = nil, mode: String? = nil) {
             self.debut = debut
             self.fin = max(fin, debut.addingTimeInterval(60))
             self.duree = duree
             self.terminee = terminee
             self.message = message
+            self.mode = mode
         }
     }
 
-    public init(id: String, titre: String, projet: String?) {
+    public init(id: String, titre: String, projet: String?, horaire: String? = nil) {
         self.id = id
         self.titre = titre
         self.projet = projet
+        self.horaire = horaire
     }
 
-    /// Une tâche Motion seulement (un rendez-vous ne se termine pas d'un geste).
-    public static func depuis(_ e: ElementJour) -> (ActiviteTache, Etat)? {
+    /// Une tâche seulement (un rendez-vous ne se termine pas d'un geste).
+    public static func depuis(_ e: ElementJour, mode: String? = nil) -> (ActiviteTache, Etat)? {
         guard e.type == "tache" else { return nil }
-        return (ActiviteTache(id: e.id, titre: e.titre, projet: e.projet),
-                Etat(debut: e.debut.date, fin: e.finEffective.date, duree: e.duree))
+        return (ActiviteTache(id: e.id, titre: e.titre, projet: e.projet, horaire: e.horaire),
+                Etat(debut: e.debut.date, fin: e.finEffective.date, duree: e.duree, mode: mode))
     }
 
     /// La tâche telle que les gestes de l'app l'attendent (prolonger).

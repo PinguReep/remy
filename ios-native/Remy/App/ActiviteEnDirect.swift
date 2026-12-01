@@ -36,10 +36,18 @@ final class ActiviteEnDirect {
         Activity<ActiviteTache>.activities.first { $0.activityState == .active || $0.activityState == .stale }
     }
 
-    /// Au lancement : les boutons de l'activité et « Commencer » passent par ici.
+    /// Au lancement : les boutons de l'activité, « Commencer » et le Focus/Domino passent par ici.
     func brancher(_ app: AppModel) {
         self.app = app
         app.tableau.surCommencee = { [weak self] e in await self?.demarrer(e) }
+        app.studio.surFocusChange = { [weak self] session, element in
+            guard let self else { return }
+            if let session, let element {
+                await self.demarrer(element, mode: session.mode)
+            } else if session == nil {
+                await self.toutArreter()
+            }
+        }
         Raccourcis.terminer = { [weak self] id, titre in await self?.terminerDepuisActivite(id: id, titre: titre) }
         Raccourcis.prolonger = { [weak self] id, minutes in await self?.prolongerDepuisActivite(id: id, minutes: minutes) }
         // Une activité d'un lancement précédent : ses tâches ne repartent pas d'office.
@@ -48,9 +56,9 @@ final class ActiviteEnDirect {
 
     // MARK: Démarrer, suivre, finir
 
-    /// « Commencer » : l'activité démarre, même si le démarrage seul est coupé.
-    func demarrer(_ e: ElementJour) async {
-        guard active, autorisee, let paire = ActiviteTache.depuis(e) else { return }
+    /// « Commencer » ou « Focus / Domino » : l'activité démarre, même si le démarrage seul est coupé.
+    func demarrer(_ e: ElementJour, mode: String? = nil) async {
+        guard active, autorisee, let paire = ActiviteTache.depuis(e, mode: mode) else { return }
         let (attributs, etat) = paire
         dejaVues.insert(e.id)
         if let a = actuelle {
@@ -88,7 +96,7 @@ final class ActiviteEnDirect {
         for g in gestes {
             switch g {
             case .mettreAJour(let e):
-                guard let a, var etat = ActiviteTache.depuis(e)?.1 else { continue }
+                guard let a, var etat = ActiviteTache.depuis(e, mode: a.content.state.mode)?.1 else { continue }
                 etat.message = a.content.state.message
                 await a.update(ActivityContent(state: etat, staleDate: etat.fin))
             case .terminer:
@@ -131,6 +139,9 @@ final class ActiviteEnDirect {
             etat.message = nil
             await a.update(ActivityContent(state: etat, staleDate: nil))
         }
+        if app.studio.focusActif?.tacheId == id {
+            if app.studio.focusDisponible { try? await app.api.terminerFocus(accomplie: true) }
+        }
         let issue = await app.tableau.terminer(id: id, titre: titre)
         guard let a else { return }
         var etat = a.content.state
@@ -160,12 +171,16 @@ final class ActiviteEnDirect {
         // barre gagnerait 30 min quand Motion n'en a reçu que 15 de plus).
         guard let app, let a = activite(id), occupees.insert(id).inserted else { return }
         defer { occupees.remove(id) }
-        // Le toucher se voit tout de suite ; la nouvelle fin, quand Motion a dit oui.
+        let cible = app.tableau.donnees?.systeme?.estTachesRemy == true ? "Rémy" : "Motion"
+        // Le toucher se voit tout de suite ; la nouvelle fin, quand le planificateur a dit oui.
         var avant = a.content.state
-        avant.message = "+\(minutes) min : Motion recalcule…"
+        avant.message = "+\(minutes) min : \(cible) recalcule…"
         await a.update(ActivityContent(state: avant, staleDate: avant.fin))
         // Lancée en arrière-plan : la journée gardée sur l'iPhone, si besoin.
         if app.tableau.donnees == nil { app.tableau.restaurer() }
+        if app.studio.focusActif?.tacheId == id, app.studio.focusDisponible {
+            _ = try? await app.api.prolongerFocus(minutes: minutes)
+        }
         let e = app.tableau.donnees?.journee?.items?.first { $0.type == "tache" && $0.id == id } ?? a.attributes.element(avant)
         let ok = await app.tableau.prolonger(e, de: minutes)
         // Relue après l'attente : c'est l'état affiché maintenant qui compte.
@@ -173,7 +188,7 @@ final class ActiviteEnDirect {
         if ok {
             etat.fin = max(etat.fin, Date()).addingTimeInterval(Double(minutes) * 60)
             etat.duree = e.duree.map { $0 + minutes }
-            etat.message = "+\(minutes) min · Motion recalcule la suite"
+            etat.message = "+\(minutes) min · \(cible) recalcule la suite"
         } else {
             etat.message = app.message?.texte ?? "Pas prolongée : réessaie depuis Rémy."
         }

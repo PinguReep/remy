@@ -49,6 +49,23 @@ struct GererPanneau: View {
                 Text(e.sansCreneau ? quandSansCreneau : horaires(maintenant: maintenant, reste: reste))
                     .font(Police.mono(12))
                     .foregroundStyle(e.sansCreneau && e.retard == true ? Palette.danger : Palette.encre2)
+                if e.estEpingle || e.estSousTension || (e.chunks?.count ?? 0) > 1 {
+                    BadgeEtatPlan(etat: e.etatPlan, epingle: e.estEpingle,
+                                  morceau: (e.chunks?.count ?? 0) > 1 ? (e.chunks?.first?.index ?? 1, e.chunks?.count ?? 2) : nil)
+                }
+                if let pq = e.pourquoi?.texte, !pq.isEmpty {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "sparkle")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Palette.signal)
+                            .padding(.top, 2)
+                        Text(pq)
+                            .font(Police.texte(13))
+                            .foregroundStyle(Palette.encre2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 2)
+                }
                 if e.bloquee == true { MarqueBloquee(raison: e.raison, par: e.bloqueePar, projet: e.projetBloque) }
                 // En attente d'une tâche (ou de son projet) ET de quelque chose (le bon de commande) : les deux se disent.
                 if !(e.bloqueePar ?? []).isEmpty || e.projetBloque != nil, e.attente == true { MarqueBloquee(raison: e.raison) }
@@ -57,8 +74,17 @@ struct GererPanneau: View {
             }
             // La croix « Fermer » est posée en haut à droite (Surimpression).
             .padding(.trailing, 34)
+            if app.studio.studioDisponible || app.studio.focusDisponible || app.serveur?.sait("plan-gestes-v1") == true {
+                gestesRapidesStudio
+            }
             if !e.sansCreneau { prolonger }
             decaler
+            if app.studio.studioDisponible || app.serveur?.sait("plan-gestes-v1") == true {
+                SectionHoraireEtEcheance(element: e)
+                if !e.sansCreneau {
+                    SectionPasserPlusTot(element: e)
+                }
+            }
             Rectangle().fill(Palette.filet).frame(height: 1)
             VStack(spacing: 0) {
                 action("Modifier", detail: "Nom, durée, priorité, échéance", symbole: "pencil") { modifier = true }
@@ -122,7 +148,8 @@ struct GererPanneau: View {
             if env["REMY_DEMO_MDP"] != nil, env["REMY_DEMO_ECRAN"] == "categorie" { categoriser = true }
         }
         .sheet(isPresented: $modifier) {
-            ModifierTache(id: e.id, titre: e.titre, echeance: e.echeance, duree: e.duree, priorite: e.priorite)
+            ModifierTache(id: e.id, titre: e.titre, echeance: e.echeance, duree: e.duree, priorite: e.priorite,
+                          horaire: e.horaire, echeanceType: e.echeanceType)
         }
         .sheet(isPresented: $categoriser) { CategoriserTache(id: e.id, titre: e.titre, actuelles: e.etiquettes ?? []) }
         .sheet(isPresented: $choixDate) {
@@ -177,14 +204,85 @@ struct GererPanneau: View {
         }
     }
 
+    private var gestesRapidesStudio: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if app.studio.focusDisponible {
+                    Button {
+                        Haptique.moyen()
+                        let cible = e
+                        ui.gerer = nil
+                        Task { _ = await app.studio.demarrerFocus(pour: cible, domino5: true) }
+                    } label: {
+                        Label("Domino 5 min", systemImage: "flame.fill")
+                            .font(Police.texte(13, .semibold))
+                            .foregroundStyle(Palette.signal)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(Palette.signal.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(Appui())
+
+                    Button {
+                        Haptique.moyen()
+                        let cible = e
+                        ui.gerer = nil
+                        Task { _ = await app.studio.demarrerFocus(pour: cible, domino5: false) }
+                    } label: {
+                        Label("Focus", systemImage: "scope")
+                            .font(Police.texte(13, .semibold))
+                            .foregroundStyle(Palette.encre)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(Palette.fond2, in: Capsule())
+                    }
+                    .buttonStyle(Appui())
+                }
+                if !e.sansCreneau && (app.studio.studioDisponible || app.serveur?.sait("plan-gestes-v1") == true) {
+                    Button {
+                        Haptique.leger()
+                        let cible = e
+                        ui.gerer = nil
+                        Task { _ = await app.studio.pasMaintenant(cible) }
+                    } label: {
+                        Label("Pas maintenant", systemImage: "arrow.uturn.right")
+                            .font(Police.texte(13, .semibold))
+                            .foregroundStyle(Palette.encre)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(Palette.fond2, in: Capsule())
+                    }
+                    .buttonStyle(Appui())
+
+                    Button {
+                        Haptique.selection()
+                        let cible = e
+                        ui.gerer = nil
+                        Task { _ = await app.studio.basculerEpingle(cible) }
+                    } label: {
+                        Label(e.estEpingle ? "Désépingler" : "Épingler ici",
+                              systemImage: e.estEpingle ? "pin.slash" : "pin.fill")
+                            .font(Police.texte(13, .semibold))
+                            .foregroundStyle(e.estEpingle ? Palette.signal : Palette.encre)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 44)
+                            .background(e.estEpingle ? Palette.signal.opacity(0.12) : Palette.fond2, in: Capsule())
+                    }
+                    .buttonStyle(Appui())
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private var prolonger: some View {
+        let cible = app.tableau.donnees?.systeme?.estTachesRemy == true ? "Rémy" : "Motion"
         VStack(alignment: .leading, spacing: 10) {
             TitreSection(texte: "Prolonger")
             if e.duree == nil {
-                // Tour pas encore à jour : elle ne transmet pas la durée Motion.
+                // Tour pas encore à jour : elle ne transmet pas la durée.
                 Text(app.serveur?.sait("duree-taches") == true
-                     ? "Motion ne donne pas de durée à cette tâche : prolonge-la dans Motion."
+                     ? "\(cible) ne donne pas de durée à cette tâche : ouvre « Modifier » pour en fixer une."
                      : "Prolonger arrivera avec la mise à jour de ta tour.")
                     .font(Police.texte(14))
                     .foregroundStyle(Palette.encre2)
@@ -202,35 +300,16 @@ struct GererPanneau: View {
                 }
                 if let m = choix {
                     let i = ImpactProlongation.de(e, minutes: m, journee: app.semaine.journee(contenant: e) ?? app.tableau.journee)
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: i.conflit != nil ? "exclamationmark.triangle.fill" : "info.circle")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(i.conflit != nil ? Palette.danger : Palette.encre2)
-                            Text(i.phrase)
-                                .font(Police.texte(14))
-                                .foregroundStyle(Palette.encre)
-                                .fixedSize(horizontal: false, vertical: true)
+                    ApercuAvantApresVue(element: e, minutes: m, impactLocal: i, envoi: envoi) {
+                        guard !envoi else { return }
+                        envoi = true
+                        Haptique.leger()
+                        Task {
+                            let ok = await app.tableau.prolonger(e, de: m)
+                            envoi = false
+                            if ok { ui.gerer = nil } else { Haptique.erreur() }
                         }
-                        BoutonA(titre: envoi ? "…" : (i.conflit != nil ? "Prolonger quand même" : "Prolonger de \(m) min"),
-                                principal: i.conflit == nil, hauteur: 46) {
-                            guard !envoi else { return }
-                            envoi = true
-                            Haptique.leger()
-                            Task {
-                                let ok = await app.tableau.prolonger(e, de: m)
-                                envoi = false
-                                if ok { ui.gerer = nil } else { Haptique.erreur() }
-                            }
-                        }
-                        .disabled(envoi)
-                        Text("Estimation : Motion recalcule la suite, Rémy vérifie après coup.")
-                            .font(Police.texte(12))
-                            .foregroundStyle(Palette.encre3)
                     }
-                    .padding(14)
-                    .background((i.conflit != nil ? Palette.danger : Palette.encre2).opacity(0.08),
-                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .transition(.opacity)
                 }
             }
@@ -355,26 +434,35 @@ struct ModifierTache: View {
     let echeanceInitiale: Date?
     let dureeInitiale: Int?
     let prioriteInitiale: String?
+    let horaireInitial: String?
+    let echeanceTypeInitiale: String?
     @State private var nom: String
     @State private var avecEcheance: Bool
     @State private var echeance: Date
     @State private var duree: Int
     @State private var priorite: String
+    @State private var horaire: String
+    @State private var echeanceType: TypeEcheance
     @State private var envoi = false
 
     static let priorites: [(String, String)] = [("ASAP", "Urgente"), ("HIGH", "Importante"), ("MEDIUM", "Normale"), ("LOW", "Basse")]
 
-    init(id: String, titre: String, echeance: Millis?, duree: Int?, priorite: String?) {
+    init(id: String, titre: String, echeance: Millis?, duree: Int?, priorite: String?,
+         horaire: String? = nil, echeanceType: String? = nil) {
         self.id = id
         self.titre = titre
         echeanceInitiale = echeance?.date
         dureeInitiale = duree
         prioriteInitiale = priorite?.uppercased()
+        horaireInitial = horaire
+        echeanceTypeInitiale = echeanceType
         _nom = State(initialValue: titre)
         _avecEcheance = State(initialValue: echeance != nil)
         _echeance = State(initialValue: echeance?.date ?? Format.echeanceDans(jours: 1))
         _duree = State(initialValue: duree ?? 30)
         _priorite = State(initialValue: priorite?.uppercased() ?? "MEDIUM")
+        _horaire = State(initialValue: horaire ?? DomaineVie.travail.rawValue)
+        _echeanceType = State(initialValue: TypeEcheance.depuis(echeanceType))
     }
 
     var body: some View {
@@ -389,6 +477,22 @@ struct ModifierTache: View {
                         DatePicker("Avant le", selection: $echeance)
                             .environment(\.locale, Format.locale)
                             .environment(\.timeZone, Format.fuseau)
+                        if app.studio.studioDisponible {
+                            Picker("Nature", selection: $echeanceType) {
+                                Text("Ferme").tag(TypeEcheance.ferme)
+                                Text("Souple").tag(TypeEcheance.souple)
+                            }
+                            .pickerStyle(.segmented)
+                        }
+                    }
+                }
+                if app.studio.studioDisponible {
+                    Section("Horaire & Domaine") {
+                        Picker("Horaire", selection: $horaire) {
+                            ForEach(DomaineVie.allCases) { d in
+                                Label(d.titre, systemImage: d.symbole).tag(d.rawValue)
+                            }
+                        }
                     }
                 }
                 Section {
@@ -400,7 +504,7 @@ struct ModifierTache: View {
                         }
                     }
                 } footer: {
-                    Text(dureeInitiale == nil ? "Motion ne donnait pas de durée : en fixer une l'aide à placer la tâche." : "")
+                    Text(dureeInitiale == nil ? "Fixer une durée aide Rémy à lui trouver le bon créneau." : "")
                 }
                 Section("Priorité") {
                     Picker("Priorité", selection: $priorite) {
@@ -425,7 +529,9 @@ struct ModifierTache: View {
     }
 
     private var change: Bool {
-        nom != titre || (avecEcheance && echeance != echeanceInitiale) || duree != (dureeInitiale ?? -1) || priorite != (prioriteInitiale ?? "")
+        nom != titre || (avecEcheance && echeance != echeanceInitiale) || duree != (dureeInitiale ?? -1)
+            || priorite != (prioriteInitiale ?? "")
+            || (app.studio.studioDisponible && (horaire != (horaireInitial ?? "") || echeanceType.rawValue != (echeanceTypeInitiale ?? "")))
     }
 
     private func enregistrer() async {
@@ -436,7 +542,9 @@ struct ModifierTache: View {
             nouveauTitre: nom != titre ? nom : nil,
             echeance: avecEcheance && echeance != echeanceInitiale ? echeance : nil,
             duree: duree != dureeInitiale ? duree : nil,
-            priorite: priorite != prioriteInitiale ? priorite : nil)
+            priorite: priorite != prioriteInitiale ? priorite : nil,
+            horaire: app.studio.studioDisponible && horaire != horaireInitial ? horaire : nil,
+            echeanceType: app.studio.studioDisponible && avecEcheance ? echeanceType.rawValue : nil)
         if ok { fermer() } else { Haptique.erreur() }
     }
 }
@@ -449,12 +557,19 @@ struct ModifierTache: View {
 struct JourneeEtendue: View {
     @Environment(AppModel.self) private var app
     @Environment(EtatInterface.self) private var ui
-    private let echelle: CGFloat = 1.15
+    private let echelle: CGFloat = 1.18
     @State private var portee: PorteeEchelle = .aujourdhui
+    @State private var filtreDomaine: DomaineVie? = nil
+    @State private var creationPourDebut: IdentifiableDate? = nil
+
+    private struct IdentifiableDate: Identifiable {
+        let id = UUID()
+        let date: Date
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 0) {
+            HStack(alignment: .center, spacing: 4) {
                 if SegmentEchelle.estJour(portee) {
                     Button {
                         Haptique.leger()
@@ -474,7 +589,39 @@ struct JourneeEtendue: View {
                     Text(sousTitre).font(Police.texte(13)).foregroundStyle(Palette.encre2)
                 }
                 .padding(.leading, SegmentEchelle.estJour(portee) ? 0 : 18)
-                Spacer()
+                Spacer(minLength: 4)
+                if app.studio.studioDisponible {
+                    Button {
+                        Haptique.moyen()
+                        ui.journeeEtendue = false
+                        ui.soulagerOuvert = true
+                    } label: {
+                        Image(systemName: "wand.and.stars")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Palette.signal)
+                            .frame(width: 34, height: 34)
+                            .background(Palette.signal.opacity(0.12), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Soulager ma semaine")
+
+                    Button {
+                        Haptique.leger()
+                        creationPourDebut = IdentifiableDate(date: dateParDefautCreation)
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Palette.encre)
+                            .frame(width: 34, height: 34)
+                            .background(Palette.fond2, in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Ajouter une tâche ou un rendez-vous")
+                }
                 Button { ui.journeeEtendue = false } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 13, weight: .bold))
@@ -492,7 +639,11 @@ struct JourneeEtendue: View {
             if app.semaine.disponible {
                 SegmentEchelle(portee: $portee)
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, app.studio.studioDisponible ? 8 : 10)
+            }
+            if app.studio.studioDisponible && portee != .semaine {
+                barreFiltresDomaine
+                    .padding(.bottom, 8)
             }
             Rectangle().fill(Palette.filet).frame(height: 1)
             contenu
@@ -505,7 +656,10 @@ struct JourneeEtendue: View {
                 })
         }
         .containerRelativeFrame(.vertical) { hauteur, _ in hauteur * 0.92 }
-        .carte(rayon: 26)
+        .carte(rayon: 28)
+        .sheet(item: $creationPourDebut) { cible in
+            CreationRapideStudioFeuille(debutInitial: cible.date)
+        }
         .onAppear {
             // Captures de la CI : la vue demandée d'emblée.
             let env = ProcessInfo.processInfo.environment
@@ -515,10 +669,62 @@ struct JourneeEtendue: View {
         }
         .task(id: portee) {
             guard portee != .aujourdhui else { return }
-            // Relue si elle a plus d'une minute (ou vient de l'iPhone) ; sinon
-            // celle de l'ouverture de l'app suffit.
             let vieille = app.semaine.misAJour.map { Date().timeIntervalSince($0) > 60 } ?? true
             if vieille || app.semaine.copieLocale { await app.semaine.charger() }
+        }
+    }
+
+    private var dateParDefautCreation: Date {
+        let base: Date
+        switch portee {
+        case .aujourdhui, .semaine:
+            base = Date().addingTimeInterval(15 * 60)
+        case .demain:
+            base = Format.calendrier.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+        case .jour(let iso):
+            base = app.semaine.jour(iso)?.debut.date ?? Date()
+        }
+        let cal = Format.calendrier
+        let h = max(9, min(20, cal.component(.hour, from: base)))
+        return cal.date(bySettingHour: h, minute: 0, second: 0, of: base) ?? base
+    }
+
+    private var barreFiltresDomaine: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                Button {
+                    Haptique.selection()
+                    withAnimation(.snappy) { filtreDomaine = nil }
+                } label: {
+                    Text("Tous")
+                        .font(Police.texte(12, .semibold))
+                        .foregroundStyle(filtreDomaine == nil ? Palette.fond : Palette.encre2)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 34)
+                        .background(filtreDomaine == nil ? Palette.encre : Palette.fond2, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                ForEach(DomaineVie.allCases) { d in
+                    let sel = filtreDomaine == d
+                    let c = Palette.domaine(d)
+                    Button {
+                        Haptique.selection()
+                        withAnimation(.snappy) { filtreDomaine = sel ? nil : d }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: d.symbole).font(.system(size: 10, weight: .semibold))
+                            Text(d.titre).font(Police.texte(12, .semibold))
+                        }
+                        .foregroundStyle(sel ? .white : Palette.encre)
+                        .padding(.horizontal, 11)
+                        .frame(minHeight: 34)
+                        .background(sel ? c : Palette.fond2, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 12)
         }
     }
 
@@ -601,22 +807,44 @@ struct JourneeEtendue: View {
     }
 
     @ViewBuilder
-    private func frise(_ items: [ElementJour], jour: ClosedRange<Millis>, aujourdhui: Bool, vide: String) -> some View {
-        // Une tâche étalée sur plusieurs jours (découpée par Motion) : seul son
-        // bout de ce jour est dessiné ; la toucher ouvre la vraie.
+    private func frise(_ itemsBruts: [ElementJour], jour: ClosedRange<Millis>, aujourdhui: Bool, vide: String) -> some View {
+        let items = itemsBruts.filter { e in
+            guard let f = filtreDomaine else { return true }
+            if e.estRendezVous { return true }
+            return DomaineVie.depuis(horaire: e.horaire, projet: e.projet, etiquettes: e.etiquettes) == f
+        }
         let dessines = items.map { Self.dansLeJour($0, jour) }
         let originaux: [String: ElementJour] = Dictionary(items.map { ($0.cle, $0) }, uniquingKeysWith: { a, _ in a })
         let bornes = Self.heures(dessines, jour: jour)
         let premiere = bornes.0
         let derniere = bornes.1
         let places = Couloirs.de(dessines)
+        let libres = app.studio.studioDisponible && filtreDomaine == nil
+            ? CreneauxLibresStudio.calculer(items: dessines, jour: jour)
+            : []
         if items.isEmpty {
-            Text(vide)
-                .font(Police.texte(15))
-                .foregroundStyle(Palette.encre2)
-                .multilineTextAlignment(.center)
-                .padding(20)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 12) {
+                Text(filtreDomaine != nil ? "Aucune tâche « \(filtreDomaine!.titre) » sur ce jour." : vide)
+                    .font(Police.texte(15))
+                    .foregroundStyle(Palette.encre2)
+                    .multilineTextAlignment(.center)
+                if app.studio.studioDisponible {
+                    Button {
+                        Haptique.leger()
+                        creationPourDebut = IdentifiableDate(date: dateParDefautCreation)
+                    } label: {
+                        Label("Placer sur ce jour", systemImage: "plus")
+                            .font(Police.texte(14, .semibold))
+                            .foregroundStyle(Palette.encre)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(Palette.fond2, in: Capsule())
+                    }
+                    .buttonStyle(Appui())
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollViewReader { defilement in
                 ScrollView {
@@ -624,6 +852,30 @@ struct JourneeEtendue: View {
                         grille(premiere...derniere)
                         GeometryReader { g in
                             let largeur = g.size.width - 64
+                            ForEach(libres) { cr in
+                                let hLibre = max(28, CGFloat((cr.fin - cr.debut) / 60_000) * echelle - 6)
+                                Button {
+                                    Haptique.leger()
+                                    creationPourDebut = IdentifiableDate(date: cr.debut.date)
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "plus.circle")
+                                            .font(.system(size: 11, weight: .semibold))
+                                        Text("Libre · \(Format.duree(minutes: cr.dureeMin))")
+                                            .font(Police.mono(11, .medium))
+                                    }
+                                    .foregroundStyle(Palette.encre3)
+                                    .padding(.horizontal, 10)
+                                    .frame(width: largeur - 2, height: hLibre, alignment: .leading)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(Palette.filet, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .offset(x: 60, y: y(cr.debut, depuis: premiere) + 3)
+                                .accessibilityLabel("Créneau libre de \(Format.duree(minutes: cr.dureeMin)) à \(Format.heure(cr.debut))")
+                            }
                             ForEach(dessines, id: \.cle) { d in
                                 let e = originaux[d.cle] ?? d
                                 let p = places[d.cle] ?? Couloirs.Place(index: 0, total: 1)
@@ -632,6 +884,37 @@ struct JourneeEtendue: View {
                                     .frame(width: l - 2, height: hauteur(d))
                                     .offset(x: 60 + l * CGFloat(p.index), y: y(d.debut, depuis: premiere))
                                     .onTapGesture { ouvrir(e) }
+                                    .contextMenu {
+                                        if !e.estRendezVous {
+                                            if app.studio.focusDisponible {
+                                                Button {
+                                                    ui.journeeEtendue = false
+                                                    Task { _ = await app.studio.demarrerFocus(pour: e, domino5: true) }
+                                                } label: {
+                                                    Label("Domino 5 min", systemImage: "flame.fill")
+                                                }
+                                            }
+                                            if app.studio.studioDisponible {
+                                                Button {
+                                                    Task { _ = await app.studio.basculerEpingle(e) }
+                                                } label: {
+                                                    Label(e.estEpingle ? "Désépingler" : "Épingler à cette heure",
+                                                          systemImage: e.estEpingle ? "pin.slash" : "pin.fill")
+                                                }
+                                                Button {
+                                                    Task { _ = await app.studio.pasMaintenant(e) }
+                                                } label: {
+                                                    Label("Pas maintenant", systemImage: "arrow.uturn.right")
+                                                }
+                                            }
+                                            Button {
+                                                ui.journeeEtendue = false
+                                                Cocher.tache(app, id: e.id, titre: e.titre, ui: ui)
+                                            } label: {
+                                                Label("Terminer", systemImage: "checkmark")
+                                            }
+                                        }
+                                    }
                             }
                             if aujourdhui { ligneMaintenant(largeur: g.size.width, depuis: premiere, jusqua: derniere) }
                         }
@@ -643,7 +926,6 @@ struct JourneeEtendue: View {
                 .scrollIndicators(.hidden)
                 .task {
                     try? await Task.sleep(nanoseconds: 60_000_000)
-                    // Aujourd'hui : là où on en est ; un autre jour : son premier élément.
                     let depart = (aujourdhui ? Format.minuteDuJour(Date()) / 60 : (dessines.map { Format.minuteDuJour($0.debut.date) / 60 }.min() ?? premiere)) - 1
                     let h = max(premiere, min(derniere, depart))
                     defilement.scrollTo("h\(h)", anchor: .top)
@@ -706,13 +988,29 @@ struct JourneeEtendue: View {
 
     @ViewBuilder
     private func bloc(_ e: ElementJour, hauteur h: CGFloat) -> some View {
-        let couleur = e.estRendezVous ? Palette.encre2 : Palette.projet(e.projet)
+        let couleur = e.estRendezVous
+            ? Palette.encre2
+            : (e.horaire != nil
+               ? Palette.domaine(DomaineVie.depuis(horaire: e.horaire, projet: e.projet, etiquettes: e.etiquettes))
+               : Palette.projet(e.projet))
         let passe = Jour.etat(e, maintenant: Date().millis) == .passe
+        let nbChunks = e.chunks?.count ?? 0
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 4) {
-                if e.estRendezVous { Image(systemName: "lock.fill").font(.system(size: 9, weight: .bold)) }
+                if e.estRendezVous {
+                    Image(systemName: "lock.fill").font(.system(size: 9, weight: .bold))
+                } else if e.estEpingle {
+                    Image(systemName: "pin.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Palette.signal)
+                }
                 Text(e.titre).font(Police.texte(12, .semibold)).lineLimit(1)
-                if e.retard == true { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9)).foregroundStyle(Palette.danger) }
+                if nbChunks > 1 {
+                    Text("\(e.chunks?.first?.index ?? 1)/\(nbChunks)")
+                        .font(Police.mono(9, .semibold))
+                        .foregroundStyle(Palette.encre2)
+                }
+                if e.retard == true || e.etatPlan == "casse" {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9)).foregroundStyle(Palette.danger)
+                }
             }
             .foregroundStyle(Palette.encre)
             if h >= 38 {
@@ -725,13 +1023,13 @@ struct JourneeEtendue: View {
         .padding(.trailing, 6)
         .padding(.vertical, h >= 38 ? 6 : 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(couleur.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(couleur.opacity(0.15), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1.5).fill(couleur).frame(width: 3).padding(.vertical, 4).padding(.leading, 3)
+            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(couleur).frame(width: 3.5).padding(.vertical, 4).padding(.leading, 3)
         }
         .overlay {
-            if e.estRendezVous {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(couleur.opacity(0.6), lineWidth: 1)
+            if e.estRendezVous || e.estEpingle {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(couleur.opacity(0.55), lineWidth: 1)
             }
         }
         .opacity(passe ? 0.55 : 1)
