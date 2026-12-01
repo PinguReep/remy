@@ -91,6 +91,7 @@ async function garder(ev) {
       message(`Gardée sur ce PC (${r.enAttente} en attente). Elle partira vers Rémy dès que la tour répondra.`, "succes");
     }
     champ.value = "";
+    majBadgeType();
     setTimeout(() => { enCours = false; fermer(); }, r.avertissement ? 6000 : 1400);
   } catch (e) {
     enCours = false;
@@ -126,8 +127,31 @@ async function demarrer() {
   setInterval(passerSurLeSiteSiPossible, RESONDE_MS);
 }
 
+function devinerBadgeLocal(texte) {
+  const t = String(texte || "").trim();
+  if (!t) return "Capture rapide";
+  if (/^(rdv\b|rendez-vous\b|réunion\b|reunion\b|dentiste\b|médecin\b|déjeuner avec\b)/i.test(t)) return "RDV";
+  if (/^(rappelle|rappel\b|n'oublie pas|fais-moi penser)/i.test(t)) return "Rappel";
+  if (/^(id[ée]es?\b|piste\b|concept\b)/i.test(t)) return "Idée Incubateur";
+  const morceaux = t.split(/,|\s+et\s+/i).map((x) => x.trim()).filter(Boolean);
+  if (/^(acheter|courses?\b)/i.test(t) || (morceaux.length >= 2 && morceaux.every((m) => m.split(/\s+/).length <= 4))) {
+    return "Course";
+  }
+  if (t.endsWith("?")) return "Question";
+  if (/^(faire|appeler|appelle|envoyer|envoie|finir|préparer|payer|relire|réserver|valider|livrer|coder|corriger)\b/i.test(t)) {
+    return "Tâche";
+  }
+  return "Idée Incubateur";
+}
+
+function majBadgeType() {
+  const el = $("badge-type");
+  if (el) el.textContent = devinerBadgeLocal($("champ").value);
+}
+
 $("form-noter").addEventListener("submit", garder);
 $("bouton-fermer").addEventListener("click", fermer);
+$("champ").addEventListener("input", majBadgeType);
 $("champ").addEventListener("keydown", (ev) => {
   if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
     ev.preventDefault();

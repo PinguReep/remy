@@ -75,11 +75,18 @@ export function proposerSuite(terminee, { id = null, journee, ouvrir, apres, con
     else principal = bouton(`Ouvrir « ${s.titre} »`, { classe: "plein", icone: "curseurs", onclick: () => { fermer(); ouvrirTache(s, options); } });
   }
   const choisir = bouton("Choisir…", { classe: s ? "papier" : "plein", onclick: () => { fermer(); ouvrirChoix({ journee, ...options }); } });
+  const domino = s ? bouton("Domino 5 min", { classe: "papier", icone: "domino", onclick: () => {
+    fermer();
+    import("./focus.js").then((mod) => mod.ouvrirFocus({ tache: s.item || s, mode: "domino5", apres })).catch(() => {});
+  } }) : null;
+  const pourquoiSuivante = s?.item?.pourquoi?.texte || s?.detail || null;
   carte = h("section", { class: "maintenant-suite", role: "region", "aria-label": "Et maintenant ?" },
     h("div", { class: "maintenant-suite-tete" },
-      h("p", null, `« ${terminee} » terminée. Et maintenant ?`),
+      h("div", null,
+        h("p", null, `« ${terminee} » terminée. Et maintenant ?`),
+        pourquoiSuivante ? h("small", { class: "aide", style: { display: "block", marginTop: "2px" } }, `Relais proposé : ${pourquoiSuivante}`) : null),
       h("button", { type: "button", class: "btn-fermer", "aria-label": "Fermer", onclick: fermer }, h("span", null, icone("fermer")))),
-    h("div", { class: "rangee serree" }, principal, choisir));
+    h("div", { class: "rangee serree" }, principal, domino, choisir));
   (document.querySelector(".contenu") || document.body).append(carte);
   document.addEventListener("keydown", surTouche);
   // Pas de départ sous les yeux : le focus ou la souris dans la carte suspendent le minuteur.

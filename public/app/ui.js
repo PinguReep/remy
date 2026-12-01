@@ -186,24 +186,70 @@ export function placerBandeaux({ attendre = true } = {}) {
   parent.append(pile);
   modale?.addEventListener("close", () => placerBandeaux({ attendre: false }), { once: true });
 }
+// --- Pile d'annulation universelle (Ctrl+Z / Cmd+Z) ---
+const pileUndo = [];
+const MAX_UNDO = 25;
+
+/** Enregistre une action réversible faisable via Ctrl+Z (même une fois le toast refermé). */
+export function enregistrerUndo(libelle, faire) {
+  if (typeof faire !== "function") return null;
+  const entree = { id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, libelle: String(libelle || "Action"), faire, a: Date.now(), consommee: false };
+  pileUndo.push(entree);
+  if (pileUndo.length > MAX_UNDO) pileUndo.splice(0, pileUndo.length - MAX_UNDO);
+  return entree;
+}
+
+export function dernierUndo() {
+  for (let i = pileUndo.length - 1; i >= 0; i--) {
+    if (!pileUndo[i].consommee) return pileUndo[i];
+  }
+  return null;
+}
+
+/** Exécute la dernière annulation enregistrée (Ctrl+Z). Rend true si une action a été annulée. */
+export async function annulerDerniereAction() {
+  const u = dernierUndo();
+  if (!u) return false;
+  u.consommee = true;
+  u.fermerToast?.();
+  await u.faire();
+  return true;
+}
+
 /**
  * Dit quelque chose en bas de l'écran. `action` : { libelle, faire } (Annuler,
  * Réessayer…). `genre` : info, succes, erreur. Rend une fonction pour le fermer.
  */
 export function dire(message, { action, genre = "info", duree, detail } = {}) {
   const p = pileBandeaux();
+  let entreeUndo = null;
   const fermer = () => {
     if (!el.isConnected) return;
     el.classList.add("sort");
     setTimeout(() => el.remove(), 160);
   };
+  const estAnnulation = Boolean(action && /^annuler\b/i.test(String(action.libelle || "")));
+  if (estAnnulation) {
+    entreeUndo = enregistrerUndo(message, action.faire);
+    if (entreeUndo) entreeUndo.fermerToast = fermer;
+  }
+  const executerAction = async () => {
+    if (entreeUndo) {
+      if (entreeUndo.consommee) return;
+      entreeUndo.consommee = true;
+    }
+    fermer();
+    await action.faire();
+  };
   const el = h("div", { class: `bandeau ${genre}`, role: genre === "erreur" ? "alert" : null },
     h("div", { class: "msg" }, message, detail ? h("small", null, detail) : null),
-    action ? h("button", { class: "btn petit", type: "button", onclick: async () => { fermer(); await action.faire(); } }, action.libelle) : null,
+    action ? h("button", { class: "btn petit bandeau-action", type: "button", onclick: executerAction },
+      h("span", null, action.libelle),
+      estAnnulation ? h("kbd", { class: "kbd-toast" }, `${ctrl} Z`) : null) : null,
     h("button", { class: "btn texte petit", type: "button", "aria-label": "Fermer le message", onclick: fermer }, icone("fermer")));
   while (p.children.length >= 3) p.firstElementChild.remove();
   p.append(el);
-  const ms = duree ?? (genre === "erreur" ? 9000 : action ? 6000 : 3800);
+  const ms = duree ?? (genre === "erreur" ? 9000 : action ? 6500 : 3800);
   if (ms > 0) setTimeout(fermer, ms);
   return fermer;
 }
@@ -574,7 +620,18 @@ export const local = {
   },
 };
 
-// --- lot reglages : icônes de Réglages, de la palette et des nouveautés ---
+/** Transition de vue douce (View Transitions API quand présente, immédiat en mouvement réduit). */
+export function avecTransitionVue(faire) {
+  if (typeof document === "undefined" || typeof document.startViewTransition !== "function") return faire();
+  if (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) return faire();
+  try {
+    return document.startViewTransition(() => faire());
+  } catch {
+    return faire();
+  }
+}
+
+// --- lot reglages & studio : icônes de Réglages, de la palette, du Studio et des nouveautés ---
 Object.assign(CHEMINS, {
   cpu: "M8 8h8v8H8zM5 5h14v14H5zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3",
   lieu: "M12 21s-6-5.3-6-10a6 6 0 0 1 12 0c0 4.7-6 10-6 10zM12 8.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
@@ -583,5 +640,15 @@ Object.assign(CHEMINS, {
   oeilBarre: "M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a15 15 0 0 1-3 3.4M6.6 7.6C4.3 9.2 3 12 3 12s4 6 9 6a8.7 8.7 0 0 0 4-1M9.9 9.9a3 3 0 0 0 4.2 4.2",
   plateauEnvoi: "M4 13h4l2 3h4l2-3h4M4 13l2-8h12l2 8v6H4zM12 4v7M9 7l3-3 3 3",
   lien: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  studio: "M4 5h16v14H4zM9 5v14M15 5v14M4 10h16",
+  musique: "M9 18V5l11-2v13M9 9l11-2M6.5 18a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM17.5 16a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
+  bonheur: "M12 20.5s-7-4.6-7-10a4.2 4.2 0 0 1 7-3.1 4.2 4.2 0 0 1 7 3.1c0 5.4-7 10-7 10z",
+  domino: "M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM4 12h16M9 7.5h.01M15 16.5h.01M9 16.5h.01",
+  pleinEcran: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
+  soulager: "M12 3v4M4.9 7.1l2.8 2.8M19.1 7.1l-2.8 2.8M4 15a8 8 0 0 1 16 0H4zM9 19h6",
+  incubateur: "M9 3h6M10 3v4.5L5.5 16A3 3 0 0 0 8.2 20h7.6a3 3 0 0 0 2.7-4L14 7.5V3M8 14h8",
+  eclair: "M13 2 4.5 13.5H11L10 22l8.5-11.5H13z",
+  levier: "M4 19h16M7 19l5-9 5 9M4 13l16-6",
+  poignee: "M8 9h8M8 15h8",
 });
-// --- fin lot reglages
+// --- fin lot reglages & studio

@@ -1,43 +1,46 @@
-/* L'« Atelier » de l'iPhone (ios-native/Remy/Design), pour les deux pages
-   embarquées dans l'app Windows : démarrage / hors ligne, et Noter de secours.
-   Polices du système (aucune requête à un tiers) : serif pour les titres,
-   Segoe UI pour le texte, Cascadia / Consolas pour l'adresse. */
+/* L'« Atelier v2 » de Rémy, pour les deux pages embarquées dans l'app Windows :
+   démarrage / hors ligne, et fenêtre Spotlight Noter de secours (Ctrl+Alt+Espace).
+   Papier chaud & encre profonde (clair) / ardoise obsidienne veloutée (sombre).
+   Polices du système (aucune requête externe), cibles ≥ 44 px partout. */
 
 :root {
   color-scheme: light dark;
-  --fond: #F4EFE6;
-  --surface: #FFFCF6;
-  --fond-2: #EDE5D8;
-  --fond-3: #E2D8C8;
-  --encre: #221E18;
-  --encre-2: #564E43;
-  --encre-3: #6F675B;
-  --filet: #E2D8C8;
-  --signal: #F2541B;
-  --sur-signal: #221E18;
-  --danger: #B2361D;
-  --ombre: rgba(92, 70, 48, .10);
+  --fond: #F5F0E7;
+  --surface: #FFFDFA;
+  --fond-2: #EDE5D7;
+  --fond-3: #E1D7C6;
+  --encre: #1C1915;
+  --encre-2: #544C41;
+  --encre-3: #71685B;
+  --filet: rgba(62, 48, 32, .13);
+  --signal: #E8521A;
+  --signal-texte: #B83A0B;
+  --sur-signal: #FFFDFA;
+  --danger: #B4341C;
+  --ombre-carte: 0 1px 2px rgba(42, 32, 20, .05), 0 14px 34px rgba(56, 42, 26, .09);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --serif: "Sitka Heading", "Sitka Text", Georgia, Cambria, "Times New Roman", serif;
   --texte: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --mono: "Cascadia Mono", "Cascadia Code", Consolas, "SFMono-Regular", monospace;
-  --rayon: 18px;
-  --duree: 160ms;
+  --rayon: 20px;
+  --duree: 170ms;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --fond: #14120F;
-    --surface: #1F1C18;
-    --fond-2: #2B2722;
-    --fond-3: #342F28;
-    --encre: #F3ECE1;
-    --encre-2: #C2B9AB;
-    --encre-3: #9A9286;
-    --filet: #342F28;
-    --signal: #FF6A33;
-    --sur-signal: #14120F;
+    --fond: #13110F;
+    --surface: #1D1A17;
+    --fond-2: #28241F;
+    --fond-3: #332E28;
+    --encre: #F4EEE4;
+    --encre-2: #C2B8AA;
+    --encre-3: #968D80;
+    --filet: rgba(255, 244, 228, .11);
+    --signal: #FF6B35;
+    --signal-texte: #FF8E63;
+    --sur-signal: #13110F;
     --danger: #FF8A6B;
-    --ombre: rgba(0, 0, 0, .10);
+    --ombre-carte: 0 2px 4px rgba(0, 0, 0, .28), 0 18px 40px rgba(0, 0, 0, .42);
   }
 }
 
@@ -61,7 +64,7 @@ html, body {
   display: grid;
   grid-template-rows: auto 1fr auto;
   gap: 24px;
-  padding: 32px 16px;
+  padding: 28px 18px;
   max-width: 560px;
   margin: 0 auto;
 }
@@ -75,13 +78,14 @@ html, body {
 .logo {
   display: inline-grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 9px;
-  background: #0C0C0B;
-  color: #F2F0EB;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: #141210;
+  color: #F5F0E7;
   font: 700 20px/1 var(--texte);
   position: relative;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .18), inset 0 1px 0 rgba(255, 255, 255, .12);
 }
 .logo .point {
   position: absolute;
@@ -89,13 +93,14 @@ html, body {
   bottom: 8px;
   width: 6px;
   height: 6px;
-  background: #FF5000;
+  border-radius: 2px;
+  background: #FF5514;
 }
 
 .sur-titre {
   margin: 0;
-  font: 600 12px/1.4 var(--mono);
-  letter-spacing: 1.6px;
+  font: 600 11.5px/1.4 var(--mono);
+  letter-spacing: 1.5px;
   text-transform: uppercase;
   color: var(--encre-2);
 }
@@ -107,7 +112,7 @@ html, body {
   width: 8px;
   height: 8px;
   margin-right: 8px;
-  border-radius: 2px;
+  border-radius: 99px;
   background: var(--signal);
   vertical-align: 1px;
 }
@@ -118,15 +123,15 @@ html, body {
   background: var(--surface);
   border: 1px solid var(--filet);
   border-radius: var(--rayon);
-  box-shadow: 0 8px 18px var(--ombre);
+  box-shadow: var(--ombre-carte), inset 0 1px 0 rgba(255, 255, 255, .05);
   padding: 28px;
-  animation: entree var(--duree) ease-out;
+  animation: entree 220ms var(--ease-spring);
 }
 
 h1 {
   margin: 8px 0 12px;
-  font: 600 30px/1.2 var(--serif);
-  letter-spacing: -.2px;
+  font: 600 30px/1.18 var(--serif);
+  letter-spacing: -.02em;
   text-wrap: balance;
 }
 
@@ -137,8 +142,9 @@ p { margin: 0 0 12px; color: var(--encre-2); text-wrap: pretty; }
 .adresse {
   color: var(--encre);
   background: var(--fond-2);
-  border-radius: 10px;
-  padding: 10px 12px;
+  border: 1px solid var(--filet);
+  border-radius: 12px;
+  padding: 10px 14px;
   word-break: break-all;
 }
 
@@ -148,19 +154,20 @@ label {
   display: block;
   margin: 16px 0 6px;
   font-weight: 600;
+  font-size: 14px;
   color: var(--encre);
 }
 
 input[type="text"], textarea {
   width: 100%;
-  min-height: 44px;
-  padding: 10px 12px;
+  min-height: 46px;
+  padding: 10px 14px;
   border: 1px solid var(--filet);
   border-radius: 12px;
   background: var(--fond);
   color: var(--encre);
   font: inherit;
-  transition: border-color var(--duree) ease-out, background var(--duree) ease-out;
+  transition: border-color var(--duree) ease-out, background-color var(--duree) ease-out, box-shadow var(--duree) ease-out;
 }
 input[type="text"].mono { font-family: var(--mono); }
 input[type="text"]:hover, textarea:hover { background: var(--fond-2); }
@@ -170,11 +177,15 @@ input[aria-invalid="true"] { border-color: var(--danger); }
   outline: 2px solid var(--signal);
   outline-offset: 2px;
 }
-input:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: transparent; }
+input:focus-visible, textarea:focus-visible {
+  outline: none;
+  border-color: var(--signal);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--signal) 20%, transparent);
+}
 
-.message { min-height: 1.5em; margin: 8px 0 0; font-size: 14px; }
-.message.erreur { color: var(--danger); }
-.message.succes { color: var(--encre); }
+.message { min-height: 1.5em; margin: 8px 0 0; font-size: 13.5px; }
+.message.erreur { color: var(--danger); font-weight: 500; }
+.message.succes { color: var(--encre); font-weight: 500; }
 
 .actions {
   display: flex;
@@ -184,24 +195,30 @@ input:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: t
 }
 
 .bouton {
-  min-height: 44px;
+  min-height: 46px;
   padding: 0 18px;
   border-radius: 12px;
   border: 1px solid var(--filet);
   background: var(--surface);
   color: var(--encre);
-  font: 600 15px/1 var(--texte);
+  font: 600 14.5px/1 var(--texte);
   cursor: pointer;
-  transition: background var(--duree) ease-out, transform var(--duree) ease-out, opacity var(--duree) ease-out;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .05);
+  transition: background-color var(--duree) ease-out, transform 140ms var(--ease-spring), opacity var(--duree) ease-out, box-shadow var(--duree) ease-out;
 }
 .bouton:hover { background: var(--fond-2); }
 .bouton:active { transform: scale(.98); }
-.bouton.signal { background: var(--signal); border-color: var(--signal); color: var(--sur-signal); }
-.bouton.signal:hover { background: var(--signal); filter: brightness(1.05); }
-.bouton[disabled] { opacity: .6; cursor: progress; }
+.bouton.signal {
+  background: var(--signal);
+  border-color: var(--signal);
+  color: var(--sur-signal);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--signal) 28%, transparent);
+}
+.bouton.signal:hover { filter: brightness(1.06); }
+.bouton[disabled] { opacity: .58; cursor: progress; }
 
 kbd {
-  font: 12px/1 var(--mono);
+  font: 600 11.5px/1 var(--mono);
   padding: 3px 6px;
   border: 1px solid var(--filet);
   border-bottom-width: 2px;
@@ -211,23 +228,22 @@ kbd {
   white-space: nowrap;
 }
 
-/* Squelette : la forme de ce qui vient, jamais un spinner seul. */
 .squelette { display: grid; gap: 10px; margin-top: 16px; }
 .squelette span {
   display: block;
   height: 14px;
-  border-radius: 7px;
+  border-radius: 99px;
   background: linear-gradient(90deg, var(--fond-2), var(--fond-3), var(--fond-2));
   background-size: 200% 100%;
-  animation: lueur 1.2s ease-in-out infinite;
+  animation: lueur 1.25s ease-in-out infinite;
 }
 .squelette span:nth-child(2) { width: 82%; }
 .squelette span:nth-child(3) { width: 64%; }
 
 @keyframes lueur { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-@keyframes entree { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes entree { from { opacity: 0; transform: translateY(6px) scale(.99); } to { opacity: 1; transform: none; } }
 
-/* ------------------------------------------------------------ Noter */
+/* ------------------------------------------------------------ Spotlight Noter */
 
 body.noter { background: var(--surface); overflow: hidden; }
 
@@ -238,13 +254,22 @@ body.noter { background: var(--surface); overflow: hidden; }
   gap: 10px;
   padding: 14px 16px 16px;
   border: 1px solid var(--filet);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--surface) 94%, #fff 6%), var(--surface));
 }
 
 .fenetre-noter .entete {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+}
+
+.entete-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .fenetre-noter textarea {
@@ -254,6 +279,7 @@ body.noter { background: var(--surface); overflow: hidden; }
   font-size: 17px;
   line-height: 1.45;
   background: var(--fond);
+  border-radius: 14px;
 }
 
 .fenetre-noter .pied {
@@ -265,25 +291,34 @@ body.noter { background: var(--surface); overflow: hidden; }
 
 .pastille {
   font: 600 11px/1 var(--mono);
-  letter-spacing: 1px;
+  letter-spacing: .06em;
   text-transform: uppercase;
   color: var(--encre-2);
   background: var(--fond-2);
+  border: 1px solid var(--filet);
   border-radius: 999px;
   padding: 6px 10px;
   white-space: nowrap;
 }
 
+.pastille.badge-type {
+  background: color-mix(in srgb, var(--signal) 14%, var(--surface));
+  color: var(--signal-texte);
+  border-color: color-mix(in srgb, var(--signal) 28%, transparent);
+}
+
 .fermer {
   width: 44px;
   height: 44px;
-  margin: -8px -8px -8px 0;
+  flex: none;
+  margin: -6px -6px -6px 0;
   border: 0;
   border-radius: 12px;
   background: transparent;
   color: var(--encre-2);
   font: 22px/1 var(--texte);
   cursor: pointer;
+  transition: background-color 140ms ease-out, color 140ms ease-out;
 }
 .fermer:hover { background: var(--fond-2); color: var(--encre); }
 

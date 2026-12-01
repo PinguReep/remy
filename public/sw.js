@@ -4,7 +4,7 @@
 // modules : ils sont tous gardés, pour que la page s'ouvre tour éteinte et que
 // « Noter » mette en file ce qui partira au retour.
 
-const CACHE = "remy-v7";
+const CACHE = "remy-v8";
 const STATIC_ASSETS = [
   "/", "/manifest.json", "/icons/icon-192.png", "/icons/icon-512.png",
   "/app/vues/boite.js", "/app/vues/trancher.js", "/app/analyse/rituel.js",
@@ -22,6 +22,7 @@ const STATIC_ASSETS = [
   "/app/analyse/pieces.js", "/app/vues/pieces.js",
   "/app/analyse/planning-remy.js", "/app/vues/planning-remy.js",
   "/app/analyse/arbre.js", "/app/vues/arbre.js",
+  "/app/analyse/studio.js", "/app/vues/studio.js", "/app/vues/focus.js",
 ];
 
 self.addEventListener("install", (e) => {

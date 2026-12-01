@@ -166,6 +166,14 @@ function preparer(a, texteBrut, id, { liste, etiquettes = [], parent = null } = 
       return { resume: `Tâche « ${court(titre)} »`, titre, requetes: [{ chemin: "/api/motion/apply", corps: { actions: [action], resume: "Noté depuis le site", origine: "capture", idCommande: id }, delai: 150000 }] };
     }
     case "idee": {
+      if (sait("incubateur-v1")) {
+        return {
+          resume: `Idée Incubateur « ${court(titre)} »`,
+          titre,
+          requetes: [{ chemin: "/api/incubateur", corps: { id, titre, texte: titre } }],
+          defaire: { chemin: `/api/incubateur/${seg(id)}`, methode: "DELETE" },
+        };
+      }
       const requetes = [];
       if (!(connu.dossiers || []).some((d) => d.id === "idees")) requetes.push({ chemin: "/api/dossiers/idees", methode: "PUT", corps: { nom: "Idées", parent: null, ordre: -2 }, siAbsent: "idees" });
       requetes.push({ chemin: "/api/dossiers/idees/notes", corps: { notes: [{ id, texte: titre, fait: false }] } });
@@ -540,6 +548,27 @@ export function formulaireNoter({ texte = "", id: idImpose, compact = false, sur
     const lib = envoyerBtn.querySelector(".lib");
     if (lib) lib.textContent = ACTIONS[a.genre] || "Envoyer";
     vider(vueApercu);
+    const badgeAuto = badgeAutomatiqueNoter(brut, a);
+    ajouterA(vueApercu, h("div", { class: "spotlight-entete" },
+      h("span", { class: "badge-genre-auto" }, icone(badgeAuto.icone), badgeAuto.libelle),
+      badgeAuto.estRdv && a.date?.quand && connu.agenda === true
+        ? bouton("Inscrire en RDV fixe", {
+          classe: "papier petit",
+          icone: "horloge",
+          onclick: (ev) => occupe(ev.currentTarget, async () => {
+            const debut = a.date.quand.getTime();
+            await api("/api/google/apply", {
+              methode: "POST",
+              corps: { actions: [{ type: "creer", titre: (a.titre || brut.trim()).slice(0, 200), debut: new Date(debut).toISOString(), fin: new Date(debut + 3600e3).toISOString() }], resume: "RDV depuis Spotlight Noter", idCommande: nouvelId() },
+            });
+            zone.value = "";
+            garderBrouillon();
+            dessiner();
+            annoncer(`RDV ajouté à l'agenda : « ${court(a.titre || brut)} ».`, { genre: "succes" });
+            surEnvoye?.("rdv");
+          }),
+        })
+        : null));
     ajouterA(vueApercu, h("p", { class: `noter-phrase${brut.trim() ? "" : " vide"}` }, icone(ICONES[a.genre] || "plus"), h("span", null, phraseApercu(a, brut, { ...opts, nomListe: cible?.nom || null, nomParent }))));
     if (!brut.trim()) return;
     // La tour ne répond pas : dit avant d'envoyer (le bandeau réseau est derrière la feuille).
@@ -1018,8 +1047,28 @@ export function sessionPerdue() {
   if (avisSession) avisSession.hidden = false;
 }
 
-/** La petite fenêtre « Noter » de l'app Windows (`?fenetre=noter`). */
+/** Badge automatique en temps réel affiché dans Spotlight Noter. */
+export function badgeAutomatiqueNoter(brut, a) {
+  const propre = String(brut || "").trim();
+  if (!propre) return { id: "pret", libelle: "Capture rapide", icone: "eclair", estRdv: false };
+  if (/^(rdv\b|rendez-vous\b|réunion\b|reunion\b|déjeuner avec\b|diner avec\b|dîner avec\b|dentiste\b|médecin\b)/i.test(propre)) {
+    return { id: "rdv", libelle: "RDV · Agenda", icone: "horloge", estRdv: true };
+  }
+  switch (a?.genre) {
+    case "liste": return { id: "liste", libelle: "Course · Liste", icone: "chariot", estRdv: false };
+    case "tache": return { id: "tache", libelle: "Tâche · Planning", icone: "coche", estRdv: false };
+    case "idee": return { id: "idee", libelle: "Idée · Incubateur", icone: "incubateur", estRdv: false };
+    case "rappel": return { id: "rappel", libelle: "Rappel daté", icone: "cloche", estRdv: false };
+    case "retenir": return { id: "retenir", libelle: "Retenir · Mémoire", icone: "ampoule", estRdv: false };
+    case "question": return { id: "question", libelle: "Question · Rémy", icone: "remy", estRdv: false };
+    case "projet": return { id: "projet", libelle: "Projet · Dossier", icone: "dossier", estRdv: false };
+    default: return { id: "note", libelle: "Note", icone: "plus", estRdv: false };
+  }
+}
+
+/** La petite fenêtre Spotlight « Noter » de l'app Windows (`?fenetre=noter`, Ctrl+Alt+Espace). */
 export async function monterFenetre(racine, { contexte, sansSession = false }) {
+  document.body.classList.add("mode-noter");
   racine.className = "";
   racine.removeAttribute("aria-busy");
   let dernierEnvoye = false;
@@ -1036,8 +1085,10 @@ export async function monterFenetre(racine, { contexte, sansSession = false }) {
     },
   });
   vider(racine, h("div", { class: "fenetre-noter" },
-    h("div", { class: "tete-noter" }, h("span", { class: "marque-r", "aria-hidden": "true", style: { width: "26px", height: "26px", fontSize: "15px", borderRadius: "8px" } }, "R"), h("h1", null, "Noter"),
-      h("span", { class: "aide" }, kbd("Entrée"), " envoie · ", kbd("Échap"), " ferme")),
+    h("div", { class: "tete-noter" },
+      h("span", { class: "marque-r", "aria-hidden": "true", style: { width: "28px", height: "28px", fontSize: "15px", borderRadius: "9px" } }, "R"),
+      h("h1", null, "Noter"),
+      h("span", { class: "aide" }, kbd("Entrée"), " ranger · ", kbd("Échap"), " fermer")),
     avisSession, form));
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")) {

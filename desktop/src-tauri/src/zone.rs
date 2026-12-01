@@ -31,6 +31,7 @@ pub fn creer(app: &AppHandle, etat: &Etat) -> tauri::Result<MenuZone> {
     let ouvrir = MenuItem::with_id(app, "ouvrir", "Ouvrir Rémy", true, None::<&str>)?;
     let noter = MenuItem::with_id(app, "noter", texte_noter(&raccourci::libelle(&r.raccourci)), true, None::<&str>)?;
     let aujourdhui = MenuItem::with_id(app, "aujourdhui", "Aujourd'hui", true, None::<&str>)?;
+    let studio = MenuItem::with_id(app, "studio", "Studio Planification", true, None::<&str>)?;
     let reglages = MenuItem::with_id(app, "reglages", "Réglages de l'ordinateur", true, None::<&str>)?;
     let demarrage = CheckMenuItem::with_id(app, "demarrage", "Démarrer avec Windows", true, r.demarrage, None::<&str>)?;
     let adresse = MenuItem::with_id(app, "adresse", texte_adresse(etat), true, None::<&str>)?;
@@ -42,6 +43,7 @@ pub fn creer(app: &AppHandle, etat: &Etat) -> tauri::Result<MenuZone> {
             &ouvrir,
             &noter,
             &aujourdhui,
+            &studio,
             &reglages,
             &PredefinedMenuItem::separator(app)?,
             &demarrage,
@@ -79,6 +81,7 @@ fn sur_menu(app: &AppHandle, id: &str) {
         "ouvrir" => fenetres::afficher_principale(app),
         "noter" => fenetres::basculer_noter(app),
         "aujourdhui" => fenetres::aller_vue(app, "aujourdhui"),
+        "studio" => fenetres::aller_vue(app, "plan"),
         "reglages" => fenetres::aller_vue(app, "reglages/ordinateur"),
         "demarrage" => {
             let etat = app.state::<Etat>();
