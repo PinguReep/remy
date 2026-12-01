@@ -4,16 +4,17 @@ import SwiftUI
 // J1.1 et branchés sur la vraie Palette.
 
 extension View {
-    /// Carte : surface papier, bord fin, ombre chaude portée par la forme seule.
-    func carte(rayon: CGFloat = 22) -> some View {
+    /// Carte : surface chaleureuse, coins continus doux, double ombre subtile et filet fin.
+    func carte(rayon: CGFloat = 24) -> some View {
         background {
             RoundedRectangle(cornerRadius: rayon, style: .continuous)
                 .fill(Palette.surface)
-                .shadow(color: Palette.ombre, radius: 18, x: 0, y: 8)
+                .shadow(color: Palette.ombre.opacity(0.6), radius: 3, x: 0, y: 1)
+                .shadow(color: Palette.ombre, radius: 20, x: 0, y: 8)
         }
         .overlay {
             RoundedRectangle(cornerRadius: rayon, style: .continuous)
-                .strokeBorder(Palette.filet, lineWidth: 1)
+                .strokeBorder(Palette.filet.opacity(0.85), lineWidth: 1)
         }
     }
 
@@ -98,9 +99,9 @@ struct ToucherOuAppui: ViewModifier {
 
 enum Gestes {
     static let cleAppui = "appuiPlanningMs"
-    /// Sam, 15/10 : « environ 200 ms, 250 si ça déclenche par accident ».
-    static let appuiParDefaut = 200
-    static let choix = [200, 250, 300]
+    /// Calibré à 275 ms : rapide sous le pouce, sans faux déclenchement au défilement.
+    static let appuiParDefaut = 275
+    static let choix = [200, 275, 350]
 }
 
 /// Titre de section : mono, capitales, espacé (« LA SUITE »).
@@ -242,27 +243,42 @@ struct MarqueRemy: View {
     }
 }
 
-/// La barre de temps : elle représente le TEMPS écoulé sur le créneau, pas un
-/// pourcentage de travail fait (spec §4.2).
+/// La barre de temps : elle représente le TEMPS écoulé sur le créneau, et rend
+/// immédiatement visible un éventuel dépassement (spec §4.2).
 struct BarreTemps: View {
     let progression: Double
+    var depassementMin: Int = 0
     var couleur: Color = Palette.encre2
     var epaisseur: CGFloat = 8
 
     var body: some View {
         let p = min(max(progression, 0), 1)
+        let depasse = depassementMin > 0 || progression > 1.01
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(Palette.fond2).frame(height: epaisseur)
-                Capsule().fill(couleur).frame(width: max(epaisseur, g.size.width * p), height: epaisseur)
-                Capsule().fill(Palette.signal).frame(width: 3, height: epaisseur + 8)
-                    .offset(x: max(0, g.size.width * p - 1.5))
+                Capsule()
+                    .fill(depasse ? Palette.attention : couleur)
+                    .frame(width: max(epaisseur, g.size.width * (depasse ? 1 : p)), height: epaisseur)
+                if depasse {
+                    Capsule()
+                        .fill(Palette.danger)
+                        .frame(width: min(g.size.width * 0.22, max(16, CGFloat(depassementMin) * 1.8)), height: epaisseur)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    Capsule()
+                        .fill(Palette.signal)
+                        .frame(width: 3.5, height: epaisseur + 8)
+                        .offset(x: max(0, g.size.width * p - 1.75))
+                }
             }
             .frame(maxHeight: .infinity)
         }
         .frame(height: epaisseur + 8)
         .accessibilityElement()
-        .accessibilityLabel("Temps écoulé : \(Int(p * 100)) pour cent du créneau")
+        .accessibilityLabel(depasse && depassementMin > 0
+                            ? "Créneau dépassé de \(depassementMin) minutes"
+                            : "Temps écoulé : \(Int(p * 100)) pour cent du créneau")
     }
 }
 
@@ -319,23 +335,42 @@ struct Risque: View {
 struct Surimpression<Contenu: View>: View {
     let fermer: () -> Void
     var depuisLeBas = true
+    /// Si vrai, toucher à l'extérieur demande confirmation plutôt que de perdre un brouillon en cours.
+    var brouillonSale = false
     @ViewBuilder let contenu: () -> Contenu
     @State private var visible = false
     @State private var glisse: CGFloat = 0
+    @State private var confirmerAbandon = false
     /// La hauteur du panneau : au-delà de l'écran (petit iPhone, grand
     /// texte), il défile au lieu d'être coupé.
     @State private var hauteur: CGFloat = 0
 
     var body: some View {
-        if depuisLeBas { feuille } else { carteCentree }
+        Group {
+            if depuisLeBas { feuille } else { carteCentree }
+        }
+        .confirmationDialog("Abandonner tes modifications non enregistrées ?",
+                            isPresented: $confirmerAbandon, titleVisibility: .visible) {
+            Button("Fermer sans enregistrer", role: .destructive) { fermer() }
+            Button("Continuer d'éditer", role: .cancel) {}
+        }
+    }
+
+    private func demanderFermeture() {
+        if brouillonSale {
+            Haptique.avertissement()
+            confirmerAbandon = true
+        } else {
+            fermer()
+        }
     }
 
     private var fond: some View {
         Rectangle()
             .fill(.ultraThinMaterial)
-            .overlay(Color.black.opacity(0.12))
+            .overlay(Color.black.opacity(0.24))
             .ignoresSafeArea()
-            .onTapGesture { fermer() }
+            .onTapGesture { demanderFermeture() }
             .accessibilityHidden(true)
     }
 
@@ -347,7 +382,7 @@ struct Surimpression<Contenu: View>: View {
                 fond
                 ScrollView {
                     contenu()
-                        .overlay(alignment: .topTrailing) { BoutonFermer(action: fermer).padding(8) }
+                        .overlay(alignment: .topTrailing) { BoutonFermer(action: demanderFermeture).padding(8) }
                         .background(GeometryReader { g in Color.clear.preference(key: HauteurPanneau.self, value: g.size.height) })
                 }
                 .scrollDisabled(!defile)
@@ -363,22 +398,22 @@ struct Surimpression<Contenu: View>: View {
             }
         }
         .onPreferenceChange(HauteurPanneau.self) { hauteur = $0 }
-        .onAppear { withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { visible = true } }
-        .accessibilityAction(.escape) { fermer() }
+        .onAppear { withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { visible = true } }
+        .accessibilityAction(.escape) { demanderFermeture() }
     }
 
     private var carteCentree: some View {
         ZStack {
             fond
             contenu()
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 10)
                 .offset(y: visible ? 0 : 24)
                 .scaleEffect(visible ? 1 : 0.97)
                 .opacity(visible ? 1 : 0)
                 .accessibilityAddTraits(.isModal)
         }
-        .onAppear { withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { visible = true } }
-        .accessibilityAction(.escape) { fermer() }
+        .onAppear { withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { visible = true } }
+        .accessibilityAction(.escape) { demanderFermeture() }
     }
 
     /// Vers le bas seulement ; au-delà de 110 pt (ou d'un geste vif), fermé.
@@ -388,7 +423,8 @@ struct Surimpression<Contenu: View>: View {
             .onEnded { g in
                 if g.translation.height > 110 || g.predictedEndTranslation.height > 260 {
                     Haptique.leger()
-                    fermer()
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.88)) { glisse = 0 }
+                    demanderFermeture()
                 } else {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { glisse = 0 }
                 }

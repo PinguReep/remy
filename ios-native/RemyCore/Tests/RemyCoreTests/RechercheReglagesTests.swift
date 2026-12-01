@@ -8,7 +8,8 @@ final class RechercheReglagesTests: XCTestCase {
     /// Une tour à jour, tous ses réglages dits, les interrupteurs allumés.
     static var tout: ContexteReglages {
         let capacites: Set<String> = ["rituel-v1", "dossiers-v1", "modeles-v1", "lieux-v1", "activite-pc-v1", "priorites-v1",
-                                      "regles-v1", "appareils", "a-trancher-v1", "recherche-privee-v1", "conversations-externes-v1"]
+                                      "regles-v1", "appareils", "a-trancher-v1", "recherche-privee-v1", "conversations-externes-v1",
+                                      "taches-remy-v1", "plan-studio-v1", "focus-domino-v1", "incubateur-v1"]
         let r = Reglages(secoursCloud: false, secoursCloudSansObjet: false,
                          circuits: ["nuit": Circuit(nom: "nuit", actif: true), "conseil": Circuit(nom: "conseil", actif: true),
                                     "compactage": Circuit(nom: "compactage", actif: true), "regles": Circuit(nom: "regles", actif: true)],
@@ -277,6 +278,10 @@ final class RechercheReglagesTests: XCTestCase {
         XCTAssertEqual(chemin("iphone"), "Réglages de l'iPhone › Rémy")
         XCTAssertEqual(chemin("hors-app"), "Réglages › Nouveautés")
         XCTAssertEqual(chemin("activite.auto"), "Réglages › Activité en direct")
+        XCTAssertEqual(chemin("tachesAgenda"), "Réglages")
+        XCTAssertEqual(chemin("tachesAgenda.horaires"), "Réglages › Tes tâches et ton agenda")
+        XCTAssertEqual(ids("autonomie").first, "tachesAgenda.autonomie")
+        XCTAssertEqual(ids("ics").first, "tachesAgenda.ics")
         XCTAssertEqual(RechercheReglages.index.first { $0.id == "diagnostic.jauge" }!.cheminLu, "Réglages, Diagnostic")
     }
 

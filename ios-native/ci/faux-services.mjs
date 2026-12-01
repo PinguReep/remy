@@ -40,7 +40,9 @@ const taches = [
   // Placée après son échéance : « Motion la place après ».
   // Échéance FERME (12/11) : le planning de Rémy la tient, celui de Motion non.
   { id: "t12", name: "Envoyer le dossier à la banque", scheduledStart: t(16, 0, 1), scheduledEnd: t(17, 0, 1), dueDate: t(12, 0, 1), deadlineType: "HARD", duration: 60, priority: "HIGH", workspace: { id: "w1" } },
-  { id: "t13", name: "Écrire la newsletter d'automne", scheduledStart: t(9, 0, 2), scheduledEnd: t(12, 30, 2), dueDate: t(18, 0, 4), duration: 210, project: { id: "p1", name: "Boutiques" }, workspace: { id: "w1" } },
+  { id: "t13", name: "Écrire la newsletter d'automne", scheduledStart: t(9, 0, 2), scheduledEnd: t(12, 30, 2), dueDate: t(18, 0, 4), duration: 210,
+    chunks: [{ scheduledStart: t(9, 0, 2), scheduledEnd: t(10, 45, 2) }, { scheduledStart: t(11, 0, 2), scheduledEnd: t(12, 30, 2) }],
+    project: { id: "p1", name: "Boutiques" }, workspace: { id: "w1" } },
   { id: "t14", name: "Tri des photos de l'été", scheduledStart: t(13, 30, 2), scheduledEnd: t(17, 30, 2), dueDate: t(20, 0, 2), duration: 240, project: { id: "p2", name: "Album « Été »" }, workspace: { id: "w1" } },
   { id: "t15", name: "Faire la déclaration de TVA", scheduledStart: t(10, 0, 4), scheduledEnd: t(11, 30, 4), dueDate: t(23, 0, 5), duration: 90, workspace: { id: "w1" } },
 ];

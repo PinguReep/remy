@@ -487,11 +487,18 @@ public struct ActionProposee: Codable, Equatable, Sendable {
     public var cible: String?
     public var cible_nom: String?
     public var noms_ids: [String: String]?
+    /// Moteur de planification Rémy (taches-remy-v1) : horaire nommé, nature
+    /// de l'échéance (« ferme » | « souple » | « aucune »), départ au plus tôt, épinglage.
+    public var horaire: String?
+    public var echeance_type: String?
+    public var pas_avant: String?
+    public var epingle: Bool?
 
     public init(type: String? = nil, nom: String? = nil, nouveau_nom: String? = nil, titre: String? = nil,
                 nouveau_titre: String? = nil, echeance: String? = nil, debut: String? = nil, fin: String? = nil,
                 lieu: String? = nil, duree: ValeurSouple? = nil, priorite: String? = nil, id: String? = nil,
-                description: String? = nil) {
+                description: String? = nil, horaire: String? = nil, echeance_type: String? = nil,
+                pas_avant: String? = nil, epingle: Bool? = nil) {
         self.type = type
         self.nom = nom
         self.nouveau_nom = nouveau_nom
@@ -505,6 +512,10 @@ public struct ActionProposee: Codable, Equatable, Sendable {
         self.priorite = priorite
         self.id = id
         self.description = description
+        self.horaire = horaire
+        self.echeance_type = echeance_type
+        self.pas_avant = pas_avant
+        self.epingle = epingle
     }
 
     /// Le verbe affiché : liste blanche stricte. `type` vient du modèle, qui peut
@@ -870,12 +881,27 @@ public struct ElementJour: Codable, Sendable, Equatable, Identifiable {
     public var menaceBlocage: String?
     /// Son projet (ou un dossier parent) attend autre chose (projets-bloques-v1).
     public var projetBloque: ProjetBloque?
+    /// Moteur de planification Rémy (taches-remy-v1 / plan-studio-v1) :
+    /// domaine/horaire nommé, morceaux découpés, épinglage R0, état d'échéance et raison du placement.
+    public var horaire: String?
+    public var chunks: [MorceauPlan]?
+    public var epingle: EpinglePlan?
+    public var enCours: Bool?
+    public var etatPlan: String?
+    public var margeMin: Int?
+    public var dernierDepart: InstantSouple?
+    public var echeanceType: String?
+    public var pourquoi: PourquoiPlan?
 
     public var estRendezVous: Bool { type == "rdv" }
     /// Une activité à soi, à heure fixe dans l'agenda (pas un vrai rendez-vous).
     public var estActivite: Bool { type == "rdv" && avecAutres != true }
+    /// Tâche épinglée sur un créneau précis (priorité absolue R0).
+    public var estEpingle: Bool { epingle?.actif == true }
+    /// Tâche dont l'échéance ferme ne tient plus ou passe de justesse.
+    public var estSousTension: Bool { etatPlan == "casse" || etatPlan == "juste" }
     public var finEffective: Millis { fin ?? debut + 30 * 60_000 }
-    /// La référence de « 50 min restantes sur 1 h 15 » : la durée Motion, à
+    /// La référence de « 50 min restantes sur 1 h 15 » : la durée Motion/Rémy, à
     /// défaut celle du créneau.
     public var dureeTotale: Int { duree ?? max(1, Int(((finEffective - debut) / 60_000).rounded())) }
 
@@ -921,6 +947,18 @@ public struct TacheResume: Codable, Sendable, Equatable, Identifiable {
     public var attente: Bool?
     public var menaceBlocage: String?
     public var projetBloque: ProjetBloque?
+    /// Moteur de planification Rémy (taches-remy-v1 / plan-studio-v1).
+    public var horaire: String?
+    public var chunks: [MorceauPlan]?
+    public var epingle: EpinglePlan?
+    public var enCours: Bool?
+    public var etatPlan: String?
+    public var margeMin: Int?
+    public var dernierDepart: InstantSouple?
+    public var echeanceType: String?
+    public var pourquoi: PourquoiPlan?
+
+    public var estEpingle: Bool { epingle?.actif == true }
 
     public init(id: String, titre: String, echeance: Millis? = nil, projet: String? = nil, priorite: String? = nil,
                 bloquee: Bool? = nil, raison: String? = nil, duree: Int? = nil) {
@@ -1067,6 +1105,47 @@ public struct Systeme: Codable, Sendable, Equatable {
     public var agenda: Bool?
     public var transcription: Bool?
     public var reflexion: Bool?
+    /// Source active des tâches (« motion » | « remy ») et de l'agenda (« google » | « remy »).
+    public var taches: String?
+    public var agendaSource: String?
+    public var relireGoogle: Bool?
+    /// Session Focus ou Premier domino (5 min) active sur la tour.
+    public var focusActif: SessionFocus?
+    /// Nombre de projets actifs et signal doux de dispersion (> 3 projets phares).
+    public var projetsActifsCount: Int?
+    public var alerteDispersion: Bool?
+
+    public init(motion: Bool? = nil, agenda: Bool? = nil, transcription: Bool? = nil, reflexion: Bool? = nil,
+                taches: String? = nil, agendaSource: String? = nil, relireGoogle: Bool? = nil,
+                focusActif: SessionFocus? = nil, projetsActifsCount: Int? = nil, alerteDispersion: Bool? = nil) {
+        self.motion = motion
+        self.agenda = agenda
+        self.transcription = transcription
+        self.reflexion = reflexion
+        self.taches = taches
+        self.agendaSource = agendaSource
+        self.relireGoogle = relireGoogle
+        self.focusActif = focusActif
+        self.projetsActifsCount = projetsActifsCount
+        self.alerteDispersion = alerteDispersion
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        motion = try? c.decodeIfPresent(Bool.self, forKey: .motion)
+        agenda = try? c.decodeIfPresent(Bool.self, forKey: .agenda)
+        transcription = try? c.decodeIfPresent(Bool.self, forKey: .transcription)
+        reflexion = try? c.decodeIfPresent(Bool.self, forKey: .reflexion)
+        taches = try? c.decodeIfPresent(String.self, forKey: .taches)
+        agendaSource = try? c.decodeIfPresent(String.self, forKey: .agendaSource)
+        relireGoogle = try? c.decodeIfPresent(Bool.self, forKey: .relireGoogle)
+        focusActif = try? c.decodeIfPresent(SessionFocus.self, forKey: .focusActif)
+        projetsActifsCount = try? c.decodeIfPresent(Int.self, forKey: .projetsActifsCount)
+        alerteDispersion = try? c.decodeIfPresent(Bool.self, forKey: .alerteDispersion)
+    }
+
+    public var estTachesRemy: Bool { taches == "remy" }
+    public var estAgendaRemy: Bool { agendaSource == "remy" }
 }
 
 // MARK: - Projets (onglet Projets, lecture seule depuis Motion)
@@ -1239,6 +1318,12 @@ public struct Reglages: Codable, Sendable, Equatable {
     public var recherchePriveeVerrouillee: Bool?
     /// La recherche passe par la salle blanche (une recherche qui ne sait rien de Sam).
     public var salleBlanche: Bool?
+    /// Sources des tâches (« motion » | « remy ») et de l'agenda (« google » | « remy »).
+    public var sourceTaches: String?
+    public var sourceAgenda: String?
+    public var relireGoogle: Bool?
+    public var agendaIcsCle: String?
+    public var agendaIcsUrl: String?
 
     /// Le nom du moteur, pour l'écran (« DuckDuckGo », « SearXNG »).
     public var moteurRecherche: String? {

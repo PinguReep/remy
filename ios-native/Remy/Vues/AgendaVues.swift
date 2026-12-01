@@ -14,6 +14,11 @@ struct RendezVousPanneau: View {
     @Environment(\.openURL) private var ouvrirURL
     let e: ElementJour
     @State private var decaler = false
+    @State private var modifierRDV = false
+    @State private var confirmerSuppression = false
+    @State private var titreEdit = ""
+    @State private var lieuEdit = ""
+    @State private var dureeEdit = 60
     @State private var heure = Date()
     @State private var envoi = false
     /// Prolonger : choisir, puis confirmer (le même contrat que les tâches, 24/10).
@@ -21,7 +26,10 @@ struct RendezVousPanneau: View {
     /// Le choix de « Décaler » en cours d'envoi (son id).
     @State private var decalage: String?
 
-    private var gestes: Bool { app.serveur?.sait("agenda-gestes-v1") == true && app.tableau.donnees?.systeme?.agenda == true }
+    private var gestes: Bool {
+        (app.serveur?.sait("agenda-gestes-v1") == true || app.studio.agendaRemyDisponible)
+            && (app.tableau.donnees?.systeme?.agenda == true || app.studio.agendaRemyDisponible)
+    }
 
     var body: some View {
         let maintenant = Date().millis
@@ -64,6 +72,18 @@ struct RendezVousPanneau: View {
                             Task { await app.tableau.marquerFaite(e, fait: e.fait != true) }
                         }
                     }
+                    if app.studio.agendaRemyDisponible {
+                        ligne("Modifier le rendez-vous", detail: "Titre, créneau, durée ou lieu", symbole: "pencil") {
+                            titreEdit = e.titre
+                            lieuEdit = e.lieu ?? ""
+                            heure = e.debut.date
+                            dureeEdit = max(15, Int(((e.finEffective - e.debut) / 60_000).rounded()))
+                            modifierRDV = true
+                        }
+                        ligne("Retirer de l'agenda", detail: "Annulable juste après depuis le bandeau", symbole: "trash") {
+                            confirmerSuppression = true
+                        }
+                    }
                     if !gestes {
                         Text("Décaler et prolonger arriveront avec la mise à jour de ta tour.")
                             .font(Police.texte(13))
@@ -91,6 +111,59 @@ struct RendezVousPanneau: View {
         .padding(20)
         .carte(rayon: 28)
         .sheet(isPresented: $decaler) { feuilleDecaler }
+        .sheet(isPresented: $modifierRDV) { feuilleModifierRDV }
+        .confirmationDialog("Retirer « \(e.titre) » de l'agenda ?", isPresented: $confirmerSuppression, titleVisibility: .visible) {
+            Button("Retirer de l'agenda", role: .destructive) {
+                let cible = e
+                ui.gerer = nil
+                Task { _ = await app.studio.supprimerRendezVous(cible) }
+            }
+            Button("Annuler", role: .cancel) {}
+        }
+    }
+
+    private var feuilleModifierRDV: some View {
+        NavigationStack {
+            Form {
+                Section("Rendez-vous") {
+                    TextField("Titre", text: $titreEdit)
+                    TextField("Lieu (facultatif)", text: $lieuEdit)
+                }
+                Section("Créneau") {
+                    DatePicker("Début", selection: $heure, displayedComponents: [.date, .hourAndMinute])
+                        .environment(\.locale, Format.locale)
+                        .environment(\.timeZone, Format.fuseau)
+                    Picker("Durée", selection: $dureeEdit) {
+                        ForEach([15, 30, 45, 60, 90, 120, 180], id: \.self) { m in
+                            Text(Format.duree(minutes: m)).tag(m)
+                        }
+                    }
+                }
+            }
+            .listeAtelier()
+            .navigationTitle("Modifier")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { modifierRDV = false } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(envoi ? "…" : "Enregistrer") {
+                        guard !envoi else { return }
+                        envoi = true
+                        Task {
+                            let ok = await app.studio.modifierRendezVous(e, titre: titreEdit, debut: heure, dureeMin: dureeEdit,
+                                                                         lieu: lieuEdit.isEmpty ? nil : lieuEdit)
+                            envoi = false
+                            if ok {
+                                modifierRDV = false
+                                ui.gerer = nil
+                            }
+                        }
+                    }
+                    .disabled(envoi || titreEdit.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 
     /// Choisir, puis confirmer : la fin d'avant et d'après est dite avant d'agir.

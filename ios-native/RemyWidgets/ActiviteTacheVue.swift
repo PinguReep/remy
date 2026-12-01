@@ -18,9 +18,10 @@ struct WidgetActiviteTache: Widget {
         } dynamicIsland: { contexte in
             let etat = contexte.state
             let attributs = contexte.attributes
+            let icone = iconeMode(etat.mode, terminee: etat.terminee)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label("En cours", systemImage: "timer")
+                    Label(surTitreMode(etat.mode), systemImage: icone)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Teinte.signal)
                         .labelStyle(.iconOnly)
@@ -51,7 +52,7 @@ struct WidgetActiviteTache: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: etat.terminee ? "checkmark" : "timer")
+                Image(systemName: icone)
                     .foregroundStyle(Teinte.signal)
                     .accessibilityLabel(attributs.titre)
             } compactTrailing: {
@@ -59,12 +60,29 @@ struct WidgetActiviteTache: Widget {
                     .monospacedDigit()
                     .frame(maxWidth: 52)
             } minimal: {
-                Image(systemName: etat.terminee ? "checkmark" : "timer")
+                Image(systemName: icone)
                     .foregroundStyle(Teinte.signal)
             }
             .widgetURL(LienRemy.onglet(.aujourdhui).url)
             .keylineTint(Teinte.signal)
         }
+    }
+}
+
+private func iconeMode(_ mode: String?, terminee: Bool) -> String {
+    if terminee { return "checkmark" }
+    switch mode {
+    case "domino5": return "flame.fill"
+    case "focus": return "scope"
+    default: return "timer"
+    }
+}
+
+private func surTitreMode(_ mode: String?) -> String {
+    switch mode {
+    case "domino5": return "DOMINO 5 MIN"
+    case "focus": return "MODE FOCUS"
+    default: return "EN COURS"
     }
 }
 
@@ -100,7 +118,7 @@ private struct Fait: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "checkmark.circle.fill").foregroundStyle(Teinte.signal)
-            Text(message ?? "Fait. Rémy prévient Motion.")
+            Text(message ?? "Fait. Synchronisé avec Rémy.")
                 .font(.system(size: 14, weight: .medium))
                 .lineLimit(2)
             Spacer(minLength: 0)
@@ -109,7 +127,7 @@ private struct Fait: View {
     }
 }
 
-/// « Terminer » et « +15 min » : zones d'au moins 44 pt.
+/// « Terminer » et « +15 min » : zones d'au moins 44 pt, coins continus.
 private struct Boutons: View {
     let attributs: ActiviteTache
 
@@ -120,7 +138,7 @@ private struct Boutons: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Teinte.surSignal)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(RoundedRectangle(cornerRadius: 12).fill(Teinte.signal))
+                    .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Teinte.signal))
             }
             .buttonStyle(.plain)
             Button(intent: ProlongerTacheIntent(id: attributs.id, minutes: 15)) {
@@ -128,7 +146,7 @@ private struct Boutons: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Teinte.encre)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(RoundedRectangle(cornerRadius: 12).stroke(Teinte.filet, lineWidth: 1.5))
+                    .background(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Teinte.filet, lineWidth: 1.5))
             }
             .buttonStyle(.plain)
         }
@@ -142,8 +160,11 @@ private struct EcranVerrouille: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(etat.terminee ? "FAIT" : perimee || etat.fin <= Date() ? "TEMPS ÉCOULÉ" : "EN COURS")
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: iconeMode(etat.mode, terminee: etat.terminee))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Teinte.signal)
+                Text(etat.terminee ? "FAIT" : perimee || etat.fin <= Date() ? "TEMPS ÉCOULÉ" : surTitreMode(etat.mode))
                     .font(.system(size: 11, weight: .semibold))
                     .tracking(1.2)
                     .foregroundStyle(Teinte.signal)

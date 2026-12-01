@@ -46,6 +46,26 @@ public struct Nouveaute: Identifiable, Equatable, Sendable {
 
 public enum Nouveautes {
     public static let catalogue: [Nouveaute] = [
+        Nouveaute(id: "taches-et-agenda-remy", serie: 12, date: "1 déc.", titre: "Tes tâches et ton agenda chez Rémy", capacite: "taches-remy-v1", pages: [
+            .init(symbole: "checklist.checked", titre: "Sans dépendre de Motion",
+                  texte: "Réglages › Tes tâches et ton agenda : Rémy peut garder et planifier tes tâches et tes rendez-vous sur ta tour. Un aperçu te montre tout avant de reprendre, et tu peux revenir en arrière."),
+            .init(symbole: "calendar.badge.clock", titre: "Horaires par domaine et échéances",
+                  texte: "Travail, Terrain, Musique, Perso, Bonheur : règle quand chaque domaine peut être placé. Une échéance « Ferme » est protégée ; une « Souple » glisse si la journée déborde."),
+        ]),
+        Nouveaute(id: "studio-plan", serie: 12, date: "1 déc.", titre: "Le Studio Calendrier et l'aperçu Avant / Après", capacite: "plan-studio-v1", pages: [
+            .init(symbole: "calendar.day.timeline.left", titre: "Appui long sur ton planning",
+                  texte: "Maintiens le planning d'Aujourd'hui une fraction de seconde : ta journée et ta semaine s'ouvrent à l'échelle, avec tes créneaux libres, tes morceaux découpés et les filtres par domaine."),
+            .init(symbole: "arrow.left.arrow.right", titre: "Voir l'effet avant d'agir",
+                  texte: "Avant de prolonger une tâche, Rémy montre quelles tâches bougent et si tes échéances fermes tiennent. Quand la semaine déborde, « Soulager ma semaine » propose trois arbitrages A, B ou C."),
+        ]),
+        Nouveaute(id: "focus-domino", serie: 12, date: "1 déc.", titre: "Premier domino 5 min et Mode Focus", capacite: "focus-domino-v1", pages: [
+            .init(symbole: "flame.fill", titre: "Lancer l'élan en un geste",
+                  texte: "Sur la carte « Maintenant », touche « Domino 5 min » quand démarrer pèse, ou « Focus » pour t'isoler : le décompte suit dans la Dynamic Island et sur l'écran verrouillé, avec +15 min et Terminer."),
+        ]),
+        Nouveaute(id: "incubateur-idees", serie: 12, date: "1 déc.", titre: "L'Incubateur", capacite: "incubateur-v1", pages: [
+            .init(symbole: "lightbulb.max", titre: "Garder au chaud sans encombrer",
+                  texte: "Une piste pas encore mûre va dans l'Incubateur (onglet Projets), hors de ton planning. Quand le moment vient, transforme-la en tâche ou en projet d'un toucher — et garde au plus 3 projets phares."),
+        ]),
         Nouveaute(id: "projets-bloques", serie: 11, date: "12 nov.", titre: "Un projet qui en attend un autre", capacite: "projets-bloques-v1", pages: [
             .init(symbole: "pause.circle", titre: "« Bloqué par… » sur un projet",
                   texte: "Dans Projets, ouvre un projet Motion ou un dossier : « Choisir ce qu'il attend… », une tâche ou un autre projet. Aucune de ses tâches ne t'est proposée avant ; elles disent « Projet … bloqué par … »."),

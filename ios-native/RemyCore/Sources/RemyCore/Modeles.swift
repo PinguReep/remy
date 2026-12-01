@@ -120,6 +120,10 @@ public final class AppModel {
     public let conversationsExternes: ConversationsExternesModel
     /// Ce qui compte : le classement proposé par Rémy, confirmé par Sam (priorites-v2, 12/11).
     public let priorites: PrioritesModel
+    /// Le Studio Calendrier, la simulation Avant/Après, le Focus/Domino et le soulagement (plan-studio-v1).
+    public let studio: PlanStudioModel
+    /// L'Incubateur d'idées pas encore mûres (incubateur-v1).
+    public let incubateur: IncubateurModel
     /// La file du quota Motion pendant qu'une écriture attend (motion-file-v1,
     /// 24/10) : la carte dit « En file chez Motion : ~20 s ». nil : rien à dire.
     public var attenteMotion: AttenteMotion?
@@ -156,6 +160,8 @@ public final class AppModel {
         self.aTrancher = ATrancherModel(api: api, reglages: reglages)
         self.conversationsExternes = ConversationsExternesModel(api: api)
         self.priorites = PrioritesModel(api: api, rangement: rangement)
+        self.studio = PlanStudioModel(api: api, rangement: rangement)
+        self.incubateur = IncubateurModel(api: api, rangement: rangement)
         tableau.app = self
         projets.app = self
         semaine.app = self
@@ -174,6 +180,8 @@ public final class AppModel {
         aTrancher.app = self
         conversationsExternes.app = self
         priorites.app = self
+        studio.app = self
+        incubateur.app = self
         chat.surSujetsTraites = { [weak self] in
             Task { await self?.tableau.charger() }
         }
@@ -229,6 +237,8 @@ public final class AppModel {
             carnet.vider()
             rituel.vider()
             priorites.vider()
+            studio.vider()
+            incubateur.vider()
             phase = .connexion
         } catch {
             // Hors ligne au lancement : on montre l'app quand même, et chaque
@@ -267,6 +277,8 @@ public final class AppModel {
         rituel.vider()
         aTrancher.vider()
         priorites.vider()
+        studio.vider()
+        incubateur.vider()
         onglet = .aujourdhui
         reglagesOuverts = false
         message = nil
@@ -301,6 +313,8 @@ public final class AppModel {
         // Les 7 jours, pour les avoir hors ligne : sans IA ni Motion de plus.
         async let s: Void = semaine.charger()
         _ = await (p, k, o, r, s)
+        if serveur?.sait("plan-studio-v1") == true { await studio.charger() }
+        if serveur?.sait("incubateur-v1") == true { await incubateur.charger() }
         // La tour répond : ce qui attendait sur l'iPhone part maintenant.
         if !tableau.envoi.isEmpty && !tableau.erreurReseau { await tableau.envoyerEnAttente() }
         // Installée avant le Lot 0 : l'app n'a qu'un cookie. Elle demande son
@@ -380,10 +394,11 @@ public final class AppModel {
     /// elle est partie ou gardée ; faux si la tour ou Motion l'a refusée (le
     /// texte reste dans le champ).
     @discardableResult
-    public func noterTache(_ titre: String, echeance: Date? = nil) async -> Bool {
+    public func noterTache(_ titre: String, echeance: Date? = nil, horaire: String? = nil, echeanceType: String? = nil) async -> Bool {
         let t = titre.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return false }
-        return await tableau.noter(CaptureFigee(genre: .tache, texte: String(t.prefix(200)), echeance: echeance))
+        return await tableau.noter(CaptureFigee(genre: .tache, texte: String(t.prefix(200)), echeance: echeance,
+                                                horaire: horaire, echeanceType: echeanceType))
     }
 
     /// Le « + », genre « Retenir » : Rémy garde l'idée en mémoire, sans
@@ -446,6 +461,8 @@ public final class AppModel {
             carnet.vider()
             rituel.vider()
             priorites.vider()
+            studio.vider()
+            incubateur.vider()
             phase = .connexion
             // Le dernier message promettait peut-être « partira dès que Rémy
             // sera joignable » : on dit ce qui se passe vraiment.
@@ -932,15 +949,16 @@ public final class TableauModel {
     /// annulable depuis le bandeau. En ligne seulement : sans réseau, c'est dit.
     @discardableResult
     public func prolonger(_ e: ElementJour, de minutes: Int) async -> Bool {
+        let cible = donnees?.systeme?.estTachesRemy == true ? "Rémy" : "Motion"
         guard let duree = e.duree else {
-            app?.dire("Motion ne donne pas de durée pour « \(e.titre) » : impossible de la prolonger d'ici.")
+            app?.dire("\(cible) ne donne pas de durée pour « \(e.titre) » : impossible de la prolonger d'ici.")
             return false
         }
         let p = Proposition(source: "motion", resume: "Prolongé depuis l'app",
                             actions: [ActionProposee(type: "modifier", nom: e.titre,
                                                      duree: .nombre(Double(duree + minutes)), id: e.id)])
         let fin = Mesures.partagees.chrono("app.geste")
-        // À l'écran tout de suite ; défait si Motion refuse.
+        // À l'écran tout de suite ; défait si le planificateur refuse.
         let defaire = modifierLocal(e.id) {
             $0.fin = $0.finEffective + Double(minutes) * 60_000
             $0.duree = duree + minutes
@@ -950,7 +968,7 @@ public final class TableauModel {
             let res = r.results?.first
             if (r.echecs ?? 0) > 0 || res?.ok == false {
                 defaire?()
-                app?.dire("Motion n'a pas pu prolonger « \(e.titre) » : \(res?.erreur ?? "raison inconnue").")
+                app?.dire("\(cible) n'a pas pu prolonger « \(e.titre) » : \(res?.erreur ?? "raison inconnue").")
                 return false
             }
             fin()
@@ -960,7 +978,7 @@ public final class TableauModel {
                     Task { await self?.annulerReplanification(ledger, titre: e.titre) }
                 }
             }
-            _ = app?.dire("« \(e.titre) » : +\(minutes) min. Motion recalcule la suite.", annuler: annuler)
+            _ = app?.dire("« \(e.titre) » : +\(minutes) min. \(cible) recalcule la suite.", annuler: annuler)
             await apresGeste()
             return true
         } catch {
@@ -971,21 +989,24 @@ public final class TableauModel {
                 return false
             }
             let raison = (error as? LocalizedError)?.errorDescription ?? "erreur"
-            app?.dire("Motion n'a pas pu prolonger « \(e.titre) » : \(raison)")
+            app?.dire("\(cible) n'a pas pu prolonger « \(e.titre) » : \(raison)")
             return false
         }
     }
 
     /// Modifier une tâche (« Gérer » → Modifier) : nom, échéance, durée,
-    /// priorité. Motion fait foi ; annulable depuis le bandeau.
+    /// priorité, horaire nommé, nature d'échéance. Annulable depuis le bandeau.
     @discardableResult
-    public func modifier(id: String, titre: String, nouveauTitre: String?, echeance: Date?, duree: Int?, priorite: String?) async -> Bool {
+    public func modifier(id: String, titre: String, nouveauTitre: String?, echeance: Date?, duree: Int?, priorite: String?,
+                         horaire: String? = nil, echeanceType: String? = nil) async -> Bool {
+        let cible = donnees?.systeme?.estTachesRemy == true ? "Rémy" : "Motion"
         let nom = nouveauTitre?.trimmingCharacters(in: .whitespacesAndNewlines)
         let action = ActionProposee(type: "modifier", nom: titre,
                                     nouveau_nom: (nom?.isEmpty == false && nom != titre) ? nom : nil,
                                     echeance: echeance.map { Format.isoAvecFuseau($0) },
                                     duree: duree.map { .nombre(Double($0)) },
-                                    priorite: priorite, id: id)
+                                    priorite: priorite, id: id,
+                                    horaire: horaire, echeance_type: echeanceType)
         let p = Proposition(source: "motion", resume: "Modifié depuis l'app", actions: [action])
         let fin = Mesures.partagees.chrono("app.geste")
         let defaire = modifierLocal(id) {
@@ -995,14 +1016,22 @@ public final class TableauModel {
                 $0.fin = $0.debut + Double(d) * 60_000
             }
             if let pr = priorite { $0.priorite = pr }
+            if let h = horaire { $0.horaire = h }
+            if let et = echeanceType { $0.echeanceType = et }
         }
         do {
             let r = try await api.appliquer(p, convId: nil, index: nil, idCommande: UUID().uuidString)
             let res = r.results?.first
             if (r.echecs ?? 0) > 0 || res?.ok == false {
                 defaire?()
-                app?.dire("Motion n'a pas pu modifier « \(titre) » : \(res?.erreur ?? "raison inconnue").")
+                app?.dire("\(cible) n'a pas pu modifier « \(titre) » : \(res?.erreur ?? "raison inconnue").")
                 return false
+            }
+            if (horaire != nil || echeanceType != nil) && (app?.serveur?.sait("plan-gestes-v1") == true || app?.serveur?.sait("taches-remy-v1") == true) {
+                var place: [String: Any] = [:]
+                if let horaire { place["horaire"] = horaire }
+                if let echeanceType { place["echeanceType"] = echeanceType }
+                _ = try? await api.ajusterPlaceTache(id, corps: place)
             }
             fin()
             var annuler: (@MainActor () -> Void)? = nil
@@ -1016,7 +1045,7 @@ public final class TableauModel {
             defaire?()
             if let e = error as? ErreurAPI, e == .nonConnecte { app?.signaler(e); return false }
             let raison = (error as? LocalizedError)?.errorDescription ?? "erreur"
-            app?.dire("Motion n'a pas pu modifier « \(titre) » : \(raison)")
+            app?.dire("\(cible) n'a pas pu modifier « \(titre) » : \(raison)")
             return false
         }
     }

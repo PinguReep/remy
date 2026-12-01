@@ -28,6 +28,7 @@ struct ReglagesView: View {
     @State private var activitePCOuverte = false
     @State private var nouveautesOuvertes = false
     @State private var prioritesOuvertes = false
+    @State private var tachesAgendaOuvert = false
     @State private var sourcesConversationsOuvertes = false
     @State private var deconnexion = false
     /// Réglages gardés sur la tour (secours Claude). nil : pas encore lus, ou
@@ -159,6 +160,15 @@ struct ReglagesView: View {
                             reglesOuvertes = true
                         }
                     }
+                    if app.serveur?.sait("taches-remy-v1") == true {
+                        ligne("Tes tâches et ton agenda",
+                              sous: app.tableau.donnees?.systeme?.estTachesRemy == true
+                                  ? "Planifiés par Rémy sur ta tour · horaires, .ics et autonomie."
+                                  : "Bascule Motion ou Google vers Rémy, horaires par domaine et autonomie.",
+                              symbole: "calendar.badge.checkmark") {
+                            tachesAgendaOuvert = true
+                        }
+                    }
                     if let r = reglages, let c = r.circuits?["regles"] {
                         circuit("regles", c, titre: "Vérifier les règles",
                                 detail: "Toutes les 3 h, sans IA : Rémy relit ton agenda et Motion pour te proposer les tâches de tes règles.")
@@ -249,6 +259,7 @@ struct ReglagesView: View {
         .sheet(isPresented: $triOuvert) { ATrancherFeuille() }
         .sheet(isPresented: $revueOuverte) { RevueDimanche() }
         .sheet(isPresented: $prioritesOuvertes) { PrioritesVue() }
+        .sheet(isPresented: $tachesAgendaOuvert) { TachesAgendaReglagesVue() }
         .sheet(isPresented: $sourcesConversationsOuvertes) { SourcesConversationsVue(dansFeuille: true) }
         .task {
             guard app.serveur?.sait("reglages") ?? false else { return }
@@ -266,13 +277,16 @@ struct ReglagesView: View {
             activitePCOuverte = true
         }
         .task {
-            // Captures de la CI : l'écran Modèle, sur le serveur de démo.
+            // Captures de la CI : l'écran Modèle, Tes tâches et ton agenda, ou Nouveautés sur le serveur de démo.
             let ecran = ProcessInfo.processInfo.environment["REMY_DEMO_ECRAN"]
-            guard ecran == "modeles" || ecran == "nouveautes-liste" || ecran == "nouveautes-suivi" || ecran == "priorites" else { return }
+            guard ecran == "modeles" || ecran == "nouveautes-liste" || ecran == "nouveautes-suivi" || ecran == "priorites" || ecran == "taches-agenda" else { return }
             // Le suivi entamé (12/11) : des commencés et des suivis fictifs.
             if ecran == "nouveautes-suivi" { app.nouveautes.suiviPourCapture() }
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            if ecran == "modeles" { modelesOuverts = true } else if ecran == "priorites" { prioritesOuvertes = true } else { nouveautesOuvertes = true }
+            if ecran == "modeles" { modelesOuverts = true }
+            else if ecran == "priorites" { prioritesOuvertes = true }
+            else if ecran == "taches-agenda" { tachesAgendaOuvert = true }
+            else { nouveautesOuvertes = true }
         }
         .task {
             // Captures de la CI : « Ce que tu utilises vraiment », gestes fictifs.
@@ -621,6 +635,7 @@ extension ReglagesView {
         case .sourcesConversations: sourcesConversationsOuvertes = true
         case .priorites: prioritesOuvertes = true
         case .regles: reglesOuvertes = true
+        case .tachesAgenda: tachesAgendaOuvert = true
         case .appareils: appareilsOuverts = true
         case .aTrancher: triOuvert = true
         case .revue: revueOuverte = true

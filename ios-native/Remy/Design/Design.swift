@@ -1,10 +1,10 @@
 import SwiftUI
 import UIKit
+import RemyCore
 
-// Direction A « Atelier » (Lot 1, J1.1, choisie par Sam le 15/10) : papier
-// chaud, titres en New York, heures en JetBrains Mono, cartes douces à bord
-// fin, une seule couleur de signal. Toute couleur de l'app vient d'ici. Le
-// thème suit celui de l'iPhone. Textes secondaires ≥ 4,5:1 sur le fond.
+// Direction A « Atelier » enrichie : papier parchemin chaleureux et encre en
+// clair, obsidienne veloutée en sombre, coins continus concentriques, couleurs
+// sémantiques par domaine de vie distinctes de l'urgence, Dynamic Type complet.
 
 extension Color {
     /// Une couleur qui suit le thème (clair / sombre) de l'iPhone.
@@ -22,37 +22,58 @@ extension Color {
 }
 
 enum Palette {
-    static let fond = Color(clair: 0xF4EFE6, sombre: 0x14120F)
-    /// Les cartes, posées sur le fond.
-    static let surface = Color(clair: 0xFFFCF6, sombre: 0x1F1C18)
-    static let fond2 = Color(clair: 0xEDE5D8, sombre: 0x2B2722)
-    static let fond3 = Color(clair: 0xE2D8C8, sombre: 0x342F28)
-    static let encre = Color(clair: 0x221E18, sombre: 0xF3ECE1)
-    static let encre2 = Color(clair: 0x564E43, sombre: 0xC2B9AB)
+    static let fond = Color(clair: 0xF6F1E8, sombre: 0x0E1013)
+    /// Les cartes, posées sur le fond (papier crème en clair, ardoise obsidienne en sombre).
+    static let surface = Color(clair: 0xFFFDF9, sombre: 0x171A1F)
+    static let fond2 = Color(clair: 0xEDE6D9, sombre: 0x21252C)
+    static let fond3 = Color(clair: 0xE2D9C9, sombre: 0x2B3039)
+    static let encre = Color(clair: 0x1D1915, sombre: 0xF2EDE4)
+    static let encre2 = Color(clair: 0x554D43, sombre: 0xB8B1A6)
     /// Texte secondaire encore lisible au soleil (contraste ≥ 4,5:1 sur le fond).
-    static let encre3 = Color(clair: 0x6F675B, sombre: 0x9A9286)
-    static let filet = Color(clair: 0xE2D8C8, sombre: 0x342F28)
-    /// L'orange de la marque : des aplats et des repères, jamais du petit texte.
-    static let signal = Color(clair: 0xF2541B, sombre: 0xFF6A33)
-    static let surSignal = Color(clair: 0x221E18, sombre: 0x14120F)
-    static let danger = Color(clair: 0xB2361D, sombre: 0xFF8A6B)
-    /// L'ombre des cartes : chaude, à peine là.
-    static let ombre = Color(clair: 0x5C4630, sombre: 0x000000).opacity(0.10)
+    static let encre3 = Color(clair: 0x6D6559, sombre: 0x90897E)
+    static let filet = Color(clair: 0xE5DDD0, sombre: 0x2A2F38)
+    /// L'orange vermillon de la marque : des aplats et des repères, jamais du petit texte.
+    static let signal = Color(clair: 0xEC521E, sombre: 0xFF6B38)
+    static let surSignal = Color(clair: 0xFFFDF9, sombre: 0x0E1013)
+    static let danger = Color(clair: 0xB83220, sombre: 0xFF886B)
+    static let attention = Color(clair: 0xB56E14, sombre: 0xF0B254)
+    static let calme = Color(clair: 0x357450, sombre: 0x7EC299)
+    /// L'ombre des cartes : chaude en clair, profonde en sombre.
+    static let ombre = Color(clair: 0x4A3824, sombre: 0x000000).opacity(0.09)
+
+    /// Couleurs sémantiques par domaine de vie, toutes distinctes du signal d'urgence.
+    static func domaine(_ d: DomaineVie) -> Color {
+        switch d {
+        case .travail: return Color(clair: 0x2F5D8A, sombre: 0x7BA9D8)
+        case .terrain: return Color(clair: 0x9C6526, sombre: 0xE2AE68)
+        case .musique: return Color(clair: 0x6E458A, sombre: 0xBE96DE)
+        case .perso:   return Color(clair: 0x3C7654, sombre: 0x82C09B)
+        case .bonheur: return Color(clair: 0x26757E, sombre: 0x72C4CC)
+        }
+    }
+
+    static func etatPlan(_ etat: String?) -> Color {
+        switch etat {
+        case "casse": return danger
+        case "juste": return attention
+        default: return calme
+        }
+    }
 
     /// Une couleur par projet, stable d'un lancement à l'autre (même nom, même
     /// couleur). L'urgence se dit par une forme, jamais par ces couleurs.
     static func projet(_ nom: String?) -> Color {
         guard let nom, !nom.isEmpty else { return encre3 }
+        let plie = nom.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).lowercased()
+        if plie.contains("musique") || plie.contains("studio") || plie.contains("son") { return domaine(.musique) }
+        if plie.contains("boutique") || plie.contains("travail") || plie.contains("pro") { return domaine(.travail) }
+        if plie.contains("voyage") || plie.contains("bonheur") || plie.contains("sport") { return domaine(.bonheur) }
         let teintes: [Color] = [
-            Color(clair: 0x3D6A8A, sombre: 0x82AACB), Color(clair: 0x7B4E90, sombre: 0xBA94CF),
-            Color(clair: 0xC0603D, sombre: 0xE89878), Color(clair: 0x4F855A, sombre: 0x8EC399),
-            Color(clair: 0xA67A28, sombre: 0xDDB466), Color(clair: 0x5B7882, sombre: 0x9AB5BC),
+            domaine(.travail), domaine(.musique), domaine(.terrain),
+            domaine(.perso), domaine(.bonheur), Color(clair: 0x5B7882, sombre: 0x9AB5BC),
         ]
-        // FNV-1a : le hachage de Swift change à chaque lancement.
         var h: UInt32 = 2_166_136_261
         for o in nom.lowercased().utf8 { h = (h ^ UInt32(o)) &* 16_777_619 }
-        // Brassage final : sans lui, les bits bas se ressemblent et trois
-        // projets sur trois tombaient sur la même couleur.
         h ^= h >> 16
         h = h &* 0x7FEB_352D
         h ^= h >> 15
@@ -61,16 +82,26 @@ enum Palette {
 }
 
 enum Police {
-    /// New York, le serif d'Apple : titres et voix de Rémy. La taille suit le
-    /// réglage de texte de l'iPhone (Dynamic Type), comme Inter : sinon, en
-    /// grand texte, le détail dépassait le titre (24/10). Plafonnée au double.
+    private static func styleTexte(_ taille: CGFloat) -> Font.TextStyle {
+        switch taille {
+        case 28...: return .largeTitle
+        case 22..<28: return .title2
+        case 19..<22: return .title3
+        case 16..<19: return .body
+        case 14..<16: return .subheadline
+        case 12..<14: return .footnote
+        default: return .caption
+        }
+    }
+
+    /// New York, le serif d'Apple : titres et voix de Rémy, avec Dynamic Type plafonné.
     static func titre(_ taille: CGFloat, _ graisse: Font.Weight = .semibold, italique: Bool = false) -> Font {
-        let suivie = min(UIFontMetrics(forTextStyle: .title2).scaledValue(for: taille), taille * 2)
+        let suivie = min(UIFontMetrics(forTextStyle: .title2).scaledValue(for: taille), taille * 1.9)
         let f = Font.system(size: suivie, weight: graisse, design: .serif)
         return italique ? f.italic() : f
     }
 
-    /// Inter, dans ses graisses embarquées.
+    /// Inter, dans ses graisses embarquées, adaptée à Dynamic Type.
     static func texte(_ taille: CGFloat, _ graisse: Font.Weight = .regular) -> Font {
         let nom: String
         switch graisse {
@@ -80,10 +111,10 @@ enum Police {
         case .medium: nom = "Inter-Medium"
         default: nom = "Inter-Regular"
         }
-        return .custom(nom, size: taille)
+        return .custom(nom, size: taille, relativeTo: styleTexte(taille))
     }
 
-    /// JetBrains Mono : heures et chiffres.
+    /// JetBrains Mono : heures et chiffres tabulaires, adaptée à Dynamic Type.
     static func mono(_ taille: CGFloat, _ graisse: Font.Weight = .regular) -> Font {
         let nom: String
         switch graisse {
@@ -91,7 +122,7 @@ enum Police {
         case .medium: nom = "JetBrainsMono-Medium"
         default: nom = "JetBrainsMono-Regular"
         }
-        return .custom(nom, size: taille)
+        return .custom(nom, size: taille, relativeTo: styleTexte(taille)).monospacedDigit()
     }
 }
 
@@ -133,10 +164,14 @@ struct Filet: View {
     }
 }
 
-/// Le carré orange de la marque.
+/// Le repère orange de la marque, à coins continus doux.
 struct CarreSignal: View {
     var taille: CGFloat = 8
-    var body: some View { Rectangle().fill(Palette.signal).frame(width: taille, height: taille) }
+    var body: some View {
+        RoundedRectangle(cornerRadius: max(2.5, taille * 0.32), style: .continuous)
+            .fill(Palette.signal)
+            .frame(width: taille, height: taille)
+    }
 }
 
 struct Wordmark: View {
@@ -371,10 +406,74 @@ struct Vide: View {
     }
 }
 
+// MARK: - Badges de domaine & d'état du plan
+
+struct BadgeDomaine: View {
+    let domaine: DomaineVie
+    var compact = false
+
+    var body: some View {
+        let c = Palette.domaine(domaine)
+        HStack(spacing: compact ? 4 : 6) {
+            Image(systemName: domaine.symbole)
+                .font(.system(size: compact ? 10 : 11, weight: .semibold))
+            Text(domaine.titre)
+                .font(Police.texte(compact ? 11 : 12, .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(c)
+        .padding(.horizontal, compact ? 7 : 9)
+        .padding(.vertical, compact ? 3 : 4)
+        .background(c.opacity(0.13), in: Capsule())
+        .overlay(Capsule().strokeBorder(c.opacity(0.28), lineWidth: 1))
+    }
+}
+
+struct BadgeEtatPlan: View {
+    var etat: String?
+    var epingle = false
+    var morceau: (Int, Int)? = nil
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if epingle {
+                HStack(spacing: 3) {
+                    Image(systemName: "pin.fill").font(.system(size: 9, weight: .bold))
+                    Text("Épinglée").font(Police.texte(11, .semibold))
+                }
+                .foregroundStyle(Palette.encre)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Palette.fond2, in: Capsule())
+            }
+            if let m = morceau, m.1 > 1 {
+                Text("\(m.0)/\(m.1)")
+                    .font(Police.mono(10, .semibold))
+                    .foregroundStyle(Palette.encre2)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Palette.fond2, in: Capsule())
+            }
+            if etat == "casse" {
+                Risque(texte: "Échéance menacée")
+            } else if etat == "juste" {
+                HStack(spacing: 3) {
+                    Image(systemName: "clock.badge.exclamationmark").font(.system(size: 10, weight: .semibold))
+                    Text("Passe juste").font(Police.texte(11, .semibold))
+                }
+                .foregroundStyle(Palette.attention)
+            }
+        }
+    }
+}
+
 // MARK: - Retour haptique
 
 enum Haptique {
     static func leger() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    static func moyen() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+    static func selection() { UISelectionFeedbackGenerator().selectionChanged() }
+    static func avertissement() { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
     static func succes() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
     static func erreur() { UINotificationFeedbackGenerator().notificationOccurred(.error) }
 }

@@ -25,12 +25,17 @@ struct CaptureView: View {
     @State private var analyse: [ElementCapture]?
     @State private var garde: Set<String> = []
     @State private var analyseEnCours = false
+    @State private var modeRendezVous = false
+    @State private var debutRDV = Date().addingTimeInterval(3600)
+    @State private var dureeRDV = 60
+    @State private var horaireTache: DomaineVie? = nil
+    @State private var echeanceFerme = false
     @FocusState private var focus: Bool
     /// Réglages : une pensée sans action claire va dans les Idées (défaut) ou dans Motion.
     @AppStorage(GenreCapture.cleParDefaut) private var parDefaut = "idees"
 
     private var genre: GenreCapture {
-        choisi ?? GenreCapture.deviner(texte, parDefaut: parDefaut == "motion" || !projetPret ? .tache : .idee)
+        choisi ?? GenreCapture.deviner(texte, parDefaut: parDefaut == "motion" || (!projetPret && !incubateurPret) ? .tache : .idee)
     }
     private var propre: String { texte.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var dateLue: AnalyseDate.Resultat? { AnalyseDate.extraire(propre) }
@@ -41,18 +46,22 @@ struct CaptureView: View {
     /// Listes et rappels vivent sur la tour : sans sa mise à jour, ils attendent.
     private var carnetPret: Bool { app.carnet.disponible }
     private var projetPret: Bool { app.organisation.dossiersDisponibles }
+    private var incubateurPret: Bool { app.incubateur.disponible }
+    private var agendaRemyPret: Bool { app.studio.agendaRemyDisponible }
     private var analysePossible: Bool { app.serveur?.sait("analyse-capture-v1") == true }
     /// Une capture qui part vers la tour, alors que la tour ne répond pas.
     private var attendraLaTour: Bool {
-        [.tache, .idee, .retenir, .projet].contains(genre) && (app.horsLigne || app.tableau.erreurReseau)
+        !modeRendezVous && [.tache, .idee, .retenir, .projet].contains(genre) && (app.horsLigne || app.tableau.erreurReseau)
     }
     private var micro: Bool { app.dictee.micro != nil && app.tableau.donnees?.systeme?.transcription != false }
     private var pret: Bool {
         guard !propre.isEmpty, !envoi else { return false }
+        if modeRendezVous { return agendaRemyPret }
         switch genre {
         case .retenir: return propre.count >= GenreCapture.minimumRetenir
         case .liste, .rappel: return carnetPret
-        case .projet, .idee: return projetPret
+        case .projet: return projetPret
+        case .idee: return projetPret || incubateurPret
         default: return true
         }
     }
@@ -177,13 +186,50 @@ struct CaptureView: View {
                 .buttonStyle(Appui())
                 .disabled(analyseEnCours)
             }
-            // Les six genres passent à la ligne : aucun n'est caché hors de l'écran (24/10).
+            // Les genres passent à la ligne : aucun n'est caché hors de l'écran (24/10).
             Flux(espacement: 8) {
                 ForEach(GenreCapture.allCases, id: \.self) { g in
-                    puce(g.libelle, symbole: icone(g), actif: genre == g) {
+                    puce(g.libelle, symbole: icone(g), actif: !modeRendezVous && genre == g) {
+                        modeRendezVous = false
                         choisi = (choisi == g) ? nil : g
                     }
                     .accessibilityIdentifier("capture.genre." + g.rawValue)
+                }
+                if agendaRemyPret {
+                    puce("RDV", symbole: "calendar.badge.plus", actif: modeRendezVous) {
+                        modeRendezVous.toggle()
+                        if modeRendezVous, let d = dateLue { debutRDV = d.quand }
+                    }
+                    .accessibilityIdentifier("capture.genre.rdv")
+                }
+            }
+            if modeRendezVous && agendaRemyPret {
+                HStack(spacing: 10) {
+                    DatePicker("", selection: $debutRDV, displayedComponents: [.date, .hourAndMinute])
+                        .labelsHidden()
+                        .environment(\.locale, Format.locale)
+                        .environment(\.timeZone, Format.fuseau)
+                    Picker("Durée", selection: $dureeRDV) {
+                        ForEach([30, 60, 90, 120], id: \.self) { Text(Format.duree(minutes: $0)).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                }
+            } else if genre == .tache && app.studio.studioDisponible {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(DomaineVie.allCases) { d in
+                            puce(d.titre, symbole: d.symbole, actif: horaireTache == d, discrete: true) {
+                                horaireTache = (horaireTache == d) ? nil : d
+                            }
+                        }
+                        if dateLue != nil {
+                            puce(echeanceFerme ? "Échéance ferme" : "Échéance souple",
+                                 symbole: echeanceFerme ? "lock.fill" : "calendar",
+                                 actif: echeanceFerme, discrete: true) {
+                                echeanceFerme.toggle()
+                            }
+                        }
+                    }
                 }
             }
             if genre == .liste && carnetPret && !app.carnet.listes.isEmpty {
@@ -302,19 +348,22 @@ struct CaptureView: View {
     }
 
     private var apercu: String {
-        guard !propre.isEmpty else { return micro ? "Écris ou dicte : Rémy devine où le ranger." : "Écris, Rémy devine où le ranger." }
+        guard !propre.isEmpty else { return micro ? "Écris ou dicte (même 1 mot : « tomates ») : Rémy devine où le ranger." : "Écris, même 1 mot : Rémy devine où le ranger." }
+        if modeRendezVous {
+            let titre = GenreCapture.texte(propre, date: dateLue, genre: .rappel)
+            return "Rendez-vous « \(titre) » → \(Format.jourCourt(debutRDV)) à \(Format.heure(debutRDV)) (\(Format.duree(minutes: dureeRDV)))"
+        }
+        let nomPlanif = app.tableau.donnees?.systeme?.estTachesRemy == true ? "Rémy" : "Motion"
         switch genre {
         case .tache:
-            // Le jour compris reste une date limite, jamais un créneau fixe. Le
-            // titre qui partira est montré tel quel : sans la date quand elle
-            // était au bout, la phrase entière sinon.
-            guard let d = dateLue else { return "Tâche → Motion lui trouvera un créneau" }
+            guard let d = dateLue else { return "Tâche → \(nomPlanif) lui trouvera un créneau" }
             let titre = GenreCapture.texte(propre, date: d, genre: .tache)
-            // « fin octobre » dit le 2 novembre : en retard de fait, ce soir (27/10).
-            return "Tâche « \(titre) » → Motion lui trouvera un créneau avant l'échéance : \(d.dejaPassee ?? Format.echeanceLongue(d.echeance))"
+            return "Tâche « \(titre) » → \(nomPlanif) lui trouvera un créneau avant l'échéance : \(d.dejaPassee ?? Format.echeanceLongue(d.echeance))"
         case .idee:
-            guard projetPret else { return "Les Idées arriveront avec la mise à jour de ta tour." }
-            return "Idée → gardée dans « Idées » (Projets), rien n'est planifié"
+            guard projetPret || incubateurPret else { return "Les Idées arriveront avec la mise à jour de ta tour." }
+            return incubateurPret
+                ? "Idée → gardée dans l'Incubateur (Projets), rien n'est planifié"
+                : "Idée → gardée dans « Idées » (Projets), rien n'est planifié"
         case .liste:
             guard carnetPret else { return "Les listes arriveront avec la mise à jour de ta tour." }
             let n = articles.count
@@ -340,9 +389,10 @@ struct CaptureView: View {
     }
 
     private var action: String {
+        if modeRendezVous { return "Ajouter à l'agenda" }
         switch genre {
-        case .tache: return "Ajouter à Motion"
-        case .idee: return "Garder l'idée"
+        case .tache: return app.tableau.donnees?.systeme?.estTachesRemy == true ? "Ajouter à Rémy" : "Ajouter à Motion"
+        case .idee: return incubateurPret ? "Mettre dans l'Incubateur" : "Garder l'idée"
         case .liste: return "Ajouter à la liste"
         case .rappel: return "Créer le rappel"
         case .retenir: return "Retenir"
@@ -369,17 +419,29 @@ struct CaptureView: View {
         envoi = true
         defer { envoi = false }
         Haptique.leger()
+        if modeRendezVous {
+            let d = dateLue
+            let titre = GenreCapture.texte(propre, date: d, genre: .rappel)
+            let quand = d?.heureDite == true ? d!.quand : debutRDV
+            if await app.studio.creerRendezVous(titre: titre, debut: quand, dureeMin: dureeRDV) {
+                finir()
+            } else {
+                Haptique.erreur()
+            }
+            return
+        }
         switch genre {
         case .tache:
-            // « Déjà dans Motion » compte comme réussi : la feuille se ferme.
-            // Le jour compris (« vendredi ») part comme échéance, même si le
-            // genre a été changé à la main. Sans réseau (25/10), la tâche
-            // attend sur l'iPhone telle que comprise, et part au retour de Rémy.
             let d = dateLue
             let titre = GenreCapture.texte(propre, date: d, genre: .tache)
-            if await app.noterTache(titre, echeance: d?.echeance) { finir() } else { Haptique.erreur() }
+            let typeEch: String? = d != nil && app.studio.studioDisponible ? (echeanceFerme ? "ferme" : "souple") : nil
+            if await app.noterTache(titre, echeance: d?.echeance, horaire: horaireTache?.rawValue, echeanceType: typeEch) {
+                finir()
+            } else {
+                Haptique.erreur()
+            }
         case .idee:
-            if await app.noterIdee(propre) { finir() } else { Haptique.erreur() }
+            if await app.noterIdee(propre, domaine: horaireTache?.rawValue) { finir() } else { Haptique.erreur() }
         case .liste:
             let l = cible ?? app.carnet.listeParDefaut()
             let n = app.carnet.noter(articles, dans: l)

@@ -181,6 +181,15 @@ extension ElementJour {
         e.attente = t.attente
         e.menaceBlocage = t.menaceBlocage
         e.projetBloque = t.projetBloque
+        e.horaire = t.horaire
+        e.chunks = t.chunks
+        e.epingle = t.epingle
+        e.enCours = t.enCours
+        e.etatPlan = t.etatPlan
+        e.margeMin = t.margeMin
+        e.dernierDepart = t.dernierDepart
+        e.echeanceType = t.echeanceType
+        e.pourquoi = t.pourquoi
         return e
     }
 
@@ -197,6 +206,15 @@ extension ElementJour {
         t.attente = attente
         t.menaceBlocage = menaceBlocage
         t.projetBloque = projetBloque
+        t.horaire = horaire
+        t.chunks = chunks
+        t.epingle = epingle
+        t.enCours = enCours
+        t.etatPlan = etatPlan
+        t.margeMin = margeMin
+        t.dernierDepart = dernierDepart
+        t.echeanceType = echeanceType
+        t.pourquoi = pourquoi
         return t
     }
 }

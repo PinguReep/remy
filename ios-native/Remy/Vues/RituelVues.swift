@@ -286,6 +286,10 @@ struct BilanVue: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var fermer
     @State private var ressenti = ""
+    @State private var energie = 7
+    @State private var motivation = 7
+    @State private var avancement = "Solide"
+    @State private var jaugesTouchees = false
     @State private var envoi = false
     @State private var pousse = false
 
@@ -349,10 +353,41 @@ struct BilanVue: View {
                     }
 
                     if r.disponible {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Comment ça s'est passé ?")
-                                .font(Police.texte(16, .semibold))
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text("Check-in du soir · 30 secondes")
+                                .font(Police.titre(20))
                                 .foregroundStyle(Palette.encre)
+
+                            jaugeTactile("Énergie", icone: "bolt.fill", valeur: $energie, couleur: Palette.signal)
+                            jaugeTactile("Motivation", icone: "flame.fill", valeur: $motivation, couleur: Palette.domaine(.bonheur))
+
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Sentiment d'avancer")
+                                    .font(Police.texte(14, .semibold))
+                                    .foregroundStyle(Palette.encre2)
+                                HStack(spacing: 6) {
+                                    ForEach(["Bloqué", "Calme", "Solide", "En feu"], id: \.self) { etat in
+                                        let sel = avancement == etat
+                                        Button {
+                                            guard !r.bilanRange else { return }
+                                            Haptique.selection()
+                                            jaugesTouchees = true
+                                            avancement = etat
+                                        } label: {
+                                            Text(etat)
+                                                .font(Police.texte(13, .semibold))
+                                                .foregroundStyle(sel ? Palette.fond : Palette.encre)
+                                                .frame(maxWidth: .infinity, minHeight: 44)
+                                                .background(sel ? Palette.encre : Palette.fond2,
+                                                            in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                        }
+                                        .buttonStyle(Appui())
+                                        .disabled(r.bilanRange)
+                                        .accessibilityAddTraits(sel ? .isSelected : [])
+                                    }
+                                }
+                            }
+
                             TextField("Une ligne pour Rémy (facultatif)", text: $ressenti, axis: .vertical)
                                 .font(Police.texte(16))
                                 .lineLimit(1...4)
@@ -361,22 +396,27 @@ struct BilanVue: View {
                                 .background(Palette.fond2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 .disabled(r.bilanRange)
                             BoutonA(titre: r.bilanRange ? "Rangé pour la nuit" : envoi ? "Envoi…" : "Ranger pour la nuit",
-                                    symbole: r.bilanRange ? "checkmark" : "moon.stars", principal: false, hauteur: 48) {
+                                    symbole: r.bilanRange ? "checkmark" : "moon.stars", principal: true, hauteur: 48) {
                                 Haptique.leger()
                                 envoi = true
                                 Task {
-                                    if await r.rangerBilan(ressenti) { Haptique.succes() }
+                                    if await r.rangerBilan(ressenti,
+                                                           energie: jaugesTouchees ? energie : nil,
+                                                           motivation: jaugesTouchees ? motivation : nil,
+                                                           avancement: jaugesTouchees ? avancement : nil) {
+                                        Haptique.succes()
+                                    }
                                     envoi = false
                                 }
                             }
                             .disabled(envoi || r.bilanRange)
-                            Text("Rangé sur ta tour avec les faits du jour ; Rémy le relira cette nuit. Sans ligne, les faits suffisent.")
+                            Text("Rangé sur ta tour avec les faits du jour ; Rémy le relira cette nuit pour ajuster tes prochains créneaux.")
                                 .font(Police.texte(13))
                                 .foregroundStyle(Palette.encre3)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(16)
-                        .carte(rayon: 18)
+                        .carte(rayon: 20)
                     }
                 }
                 .padding(16)
@@ -393,6 +433,41 @@ struct BilanVue: View {
             }
         }
         .task { await r.charger() }
+    }
+
+    private func jaugeTactile(_ titre: String, icone: String, valeur: Binding<Int>, couleur: Color) -> some View {
+        let verrou = app.rituel.bilanRange
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label(titre, systemImage: icone)
+                    .font(Police.texte(14, .semibold))
+                    .foregroundStyle(Palette.encre2)
+                Spacer()
+                Text("\(valeur.wrappedValue)/10")
+                    .font(Police.mono(14, .semibold))
+                    .foregroundStyle(Palette.encre)
+            }
+            HStack(spacing: 4) {
+                ForEach(1...10, id: \.self) { n in
+                    let rempli = n <= valeur.wrappedValue
+                    Button {
+                        guard !verrou else { return }
+                        Haptique.selection()
+                        jaugesTouchees = true
+                        valeur.wrappedValue = n
+                    } label: {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(rempli ? couleur : Palette.fond2)
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(verrou)
+                    .accessibilityLabel("\(titre) : \(n) sur 10")
+                }
+            }
+        }
     }
 
     private func bloc(_ titre: String, symbole: String, lignes: [String], vide: String) -> some View {
