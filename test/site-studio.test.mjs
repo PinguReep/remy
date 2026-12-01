@@ -8,6 +8,9 @@
 process.env.TZ = "Europe/Paris";
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const magasin = new Map();
 globalThis.localStorage ??= {
@@ -194,4 +197,23 @@ test("Réglages & Nouveautés Série 11 : Bascule, Horaires, .ics et Autonomie s
   assert.equal(encode.categorieVie, "musique");
   assert.equal(encode.plages.tuesday[0].start, "18:30");
   assert.deepEqual(encode.plages.monday, []);
+});
+
+test("contrats API moteur-serveur : autonomie (regles), bascule/reglages (.ics, relireGoogle, sourceActuelle) et undo Soulager (ledgerId)", () => {
+  const racine = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const reglagesSrc = fs.readFileSync(path.join(racine, "public/app/vues/reglages.js"), "utf8");
+  const studioSrc = fs.readFileSync(path.join(racine, "public/app/vues/studio.js"), "utf8");
+
+  // 1. PUT /api/autonomie envoie bien regles + famille + niveau
+  assert.match(reglagesSrc, /remplacer\("\/api\/autonomie",\s*\{\s*regles:\s*mapNiveaux,\s*famille:\s*fam\.id,\s*niveau:\s*nouvNiveau/);
+  // 2. Bascule lit sourceActuelle & nonReprises?.recurrentesCount, sauvegarde relireGoogle via PUT /api/reglages, et lit agendaIcsCle/agendaIcsUrl
+  assert.match(reglagesSrc, /mBrut\.sourceActuelle/);
+  assert.match(reglagesSrc, /mBrut\.nonReprises\?\.recurrentesCount/);
+  assert.match(reglagesSrc, /gBrut\.sourceActuelle/);
+  assert.match(reglagesSrc, /remplacer\("\/api\/reglages",\s*\{\s*relireGoogle:\s*val\s*\}\)/);
+  assert.match(reglagesSrc, /regl\.agendaIcsCle/);
+  assert.match(reglagesSrc, /regl\.agendaIcsUrl/);
+  // 3. Annuler Soulager utilise POST /api/motion/undo { id: ledgerId } et jamais /api/plan/soulager/defaire
+  assert.doesNotMatch(studioSrc, /\/api\/plan\/soulager\/defaire/);
+  assert.match(studioSrc, /ecrire\("\/api\/motion\/undo",\s*\{\s*id:\s*ledgerId\s*\}\)/);
 });

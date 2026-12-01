@@ -2229,24 +2229,26 @@ const JOURS_EDITEUR = [
 ];
 
 async function sectionTachesAgenda() {
-  const [bascMotion, bascGoogle, horRes, dashRes] = await Promise.allSettled([
+  const [bascMotion, bascGoogle, horRes, dashRes, reglRes] = await Promise.allSettled([
     api("/api/bascule/motion", { delai: 12000 }),
     api("/api/bascule/google", { delai: 12000 }),
     api("/api/horaires", { delai: 12000 }),
     api("/api/dashboard", { delai: 15000 }),
+    api("/api/reglages", { delai: 12000 }),
   ]);
 
   const sys = dashRes.status === "fulfilled" ? dashRes.value?.systeme || {} : {};
+  const regl = reglRes.status === "fulfilled" && reglRes.value ? reglRes.value : (reglagesTour || {});
   const mBrut = bascMotion.status === "fulfilled" && bascMotion.value ? bascMotion.value : null;
   const etatM = mBrut ? {
     ...mBrut,
-    sourceActive: mBrut.sourceActive || sys.taches || "motion",
+    sourceActive: mBrut.sourceActuelle || mBrut.sourceActive || sys.taches || "motion",
     apercu: mBrut.apercu || {
       tachesOuvertes: mBrut.tachesOuvertes ?? mBrut.tachesCount ?? 0,
       projets: mBrut.projetsCount ?? mBrut.projets ?? 0,
-      recurrences: mBrut.recurrentsCount ?? mBrut.recurrences ?? 0,
+      recurrences: mBrut.nonReprises?.recurrentesCount ?? mBrut.recurrentsCount ?? mBrut.recurrences ?? 0,
     },
-    peutDefaire: Boolean(mBrut.peutDefaire || mBrut.dernierImport?.etat === "fait" || sys.taches === "remy"),
+    peutDefaire: Boolean(mBrut.peutDefaire || mBrut.dernierImport?.etat === "fait" || (mBrut.sourceActuelle || mBrut.sourceActive || sys.taches) === "remy"),
   } : {
     sourceActive: sys.taches || "motion",
     apercu: { tachesOuvertes: 14, projets: 3, recurrences: 2 },
@@ -2255,16 +2257,16 @@ async function sectionTachesAgenda() {
   const gBrut = bascGoogle.status === "fulfilled" && bascGoogle.value ? bascGoogle.value : null;
   const etatG = gBrut ? {
     ...gBrut,
-    sourceActive: gBrut.sourceActive || sys.agendaSource || "google",
-    relireGoogle: gBrut.relireGoogle ?? (sys.relireGoogle !== false),
+    sourceActive: gBrut.sourceActuelle || gBrut.sourceActive || sys.agendaSource || "google",
+    relireGoogle: regl.relireGoogle ?? gBrut.relireGoogle ?? (sys.relireGoogle !== false),
     apercu: gBrut.apercu || {
       evenementsAVenir: gBrut.aVenirCount ?? gBrut.evenementsAVenir ?? 0,
       recurrences: gBrut.recurrentsCount ?? 0,
     },
-    peutDefaire: Boolean(gBrut.peutDefaire || gBrut.dernierImport?.etat === "fait" || sys.agendaSource === "remy"),
+    peutDefaire: Boolean(gBrut.peutDefaire || gBrut.dernierImport?.etat === "fait" || (gBrut.sourceActuelle || gBrut.sourceActive || sys.agendaSource) === "remy"),
   } : {
     sourceActive: sys.agendaSource || "google",
-    relireGoogle: sys.relireGoogle !== false,
+    relireGoogle: regl.relireGoogle ?? (sys.relireGoogle !== false),
     cleIcs: null,
     apercu: { evenementsAVenir: 8 },
     peutDefaire: sys.agendaSource === "remy",
@@ -2377,7 +2379,7 @@ async function sectionTachesAgenda() {
       h("strong", null, "Agenda Rémy + pont .ics"),
       h("span", { class: "aide" }, "Stocké sur ta tour, récurrences natives, lisible partout par abonnement .ics."))),
     bascule("Relire aussi Google Calendar en lecture seule", "Continue de bloquer les créneaux des réunions Google reçues de l'extérieur.", etatG.relireGoogle !== false, async (val) => {
-      await ecrire("/api/bascule/google", { cible: etatG.sourceActive || "remy", relireGoogle: val });
+      await remplacer("/api/reglages", { relireGoogle: val });
       etatG.relireGoogle = val;
       dire(val ? "Lecture Google maintenue en parallèle." : "Lecture Google coupée.", { genre: "succes" });
     }, { ancre: "Relire aussi Google Calendar en lecture seule" }),
@@ -2387,8 +2389,14 @@ async function sectionTachesAgenda() {
         : bouton("Revenir à Google Calendar", { classe: "papier", icone: "retour", onclick: (ev) => basculerGoogle("google", ev.currentTarget) }))));
 
   // 3. Lien d'abonnement .ics
-  let cleIcs = etatG.cleIcs || etatG.icsCle || "";
-  const urlIcs = () => `${location.origin}/api/agenda.ics${cleIcs ? `?cle=${encodeURIComponent(cleIcs)}` : ""}`;
+  let cleIcs = regl.agendaIcsCle || etatG.cleIcs || etatG.icsCle || "";
+  let urlIcsServeur = regl.agendaIcsUrl || etatG.agendaIcsUrl || "";
+  const urlIcs = () => {
+    if (urlIcsServeur) {
+      return urlIcsServeur.startsWith("http") ? urlIcsServeur : `${location.origin}${urlIcsServeur}`;
+    }
+    return `${location.origin}/api/agenda.ics${cleIcs ? `?cle=${encodeURIComponent(cleIcs)}` : ""}`;
+  };
   const champIcs = h("input", { class: "champ mono", type: "text", readonly: true, value: urlIcs(), "aria-label": "Adresse d'abonnement .ics" });
   const blocIcs = repere("Lien d'abonnement .ics", h("div", { class: "reglage", style: { marginTop: "14px" } },
     sousTitre("Lien d'abonnement .ics"),
@@ -2414,7 +2422,8 @@ async function sectionTachesAgenda() {
         icone: "rafraichir",
         onclick: (ev) => occupe(ev.currentTarget, async () => {
           const r = await ecrire("/api/agenda/ics-cle", {});
-          cleIcs = r?.cle || r?.icsCle || `ics-${Date.now().toString(36)}`;
+          cleIcs = r?.cle || r?.agendaIcsCle || r?.icsCle || `ics-${Date.now().toString(36)}`;
+          urlIcsServeur = r?.url || r?.agendaIcsUrl || "";
           champIcs.value = urlIcs();
           dire("Nouvelle clé .ics générée (l'ancien lien ne fonctionne plus).", { genre: "succes" });
         }),
@@ -2558,7 +2567,7 @@ async function sectionAutonomie() {
         verrouille: Boolean(f.verrouille || f.verrouilleParLaTour),
       }));
     } else if (r && typeof r === "object" && !Array.isArray(r)) {
-      const source = r.niveaux || r;
+      const source = r.regles || r.niveaux || r;
       familles = FAMILLES_AUTONOMIE_DEFAUT.map((def) => ({
         ...def,
         niveau: typeof source[def.id] === "number" ? source[def.id] : def.niveau,
@@ -2574,7 +2583,7 @@ async function sectionAutonomie() {
     dessinerFamilles();
     const mapNiveaux = Object.fromEntries(familles.map((x) => [x.id, x.niveau]));
     try {
-      await remplacer("/api/autonomie", { niveaux: mapNiveaux, familles });
+      await remplacer("/api/autonomie", { regles: mapNiveaux, famille: fam.id, niveau: nouvNiveau, niveaux: mapNiveaux });
       dire(`« ${fam.titre} » réglé sur le niveau ${nouvNiveau}.`, {
         genre: "succes",
         action: {

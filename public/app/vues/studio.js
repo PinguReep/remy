@@ -117,10 +117,10 @@ export async function ouvrirSoulager({ apres, contexte, modele = null } = {}) {
 
   const appliquerScenario = async (sc, btn) => {
     await occupe(btn, async () => {
-      let jetonUndo = null;
+      let ledgerId = null;
       try {
         const r = await ecrire("/api/plan/soulager/appliquer", { scenarioId: sc.id, actions: sc.actions || [] }, { delai: 15000 });
-        jetonUndo = r?.jetonUndo || r?.undoId || r?.ledgerId || null;
+        ledgerId = r?.ledgerId || null;
       } catch {
         for (const a of sc.actions || []) {
           const obj = { id: a.tacheId, titre: a.titre || "Tâche" };
@@ -136,8 +136,8 @@ export async function ouvrirSoulager({ apres, contexte, modele = null } = {}) {
         action: {
           libelle: "Annuler",
           faire: async () => {
-            if (jetonUndo) {
-              await ecrire("/api/plan/soulager/defaire", { jetonUndo, id: jetonUndo }).catch(() => null);
+            if (ledgerId) {
+              await ecrire("/api/motion/undo", { id: ledgerId }).catch(() => null);
             } else {
               await ecrire("/api/plan/recalculer", {}).catch(() => null);
             }
