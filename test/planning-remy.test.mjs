@@ -1,5 +1,5 @@
 // « Le planning de Rémy, à côté de celui de Motion » par la tour
-// (lib/planning-remy.js, planning-remy-v1). Ce qui est garanti ici :
+// (lib/planning-remy.js, planning-remy-v1, moteur : le paquet cadence-moteur). Ce qui est garanti ici :
 //   - RIEN n'est écrit chez Motion ni dans l'agenda, et AUCUNE requête Motion
 //     de plus : la liste et les horaires viennent du cache de la tour ;
 //   - avant la première lecture de Motion, l'écran le dit (pas un faux planning) ;
@@ -129,7 +129,9 @@ test("le planning de Rémy et celui de Motion, les écarts, sans requête Motion
 
   const bloquee = b.ecarts.find((e) => e.id === "bloquee:news");
   assert.ok(bloquee, JSON.stringify(b.ecarts));
-  assert.match(bloquee.pourquoi, /^Elle attend « Tri des photos de l'été » : Motion la place .+, avant que « Tri des photos de l'été » soit finie .+\. Rémy la met après\.$/);
+  // Depuis cadence-moteur 0.5.0, les phrases changent d'une version à l'autre : on lit les données.
+  assert.deepEqual(bloquee.taches, ["news", "photos"]);
+  assert.match(bloquee.pourquoi, /« Tri des photos de l'été »/);
   const ferme = b.ecarts.find((e) => e.id === "ferme:banque");
   assert.ok(ferme, JSON.stringify(b.ecarts));
   assert.equal(ferme.gagnant, "remy");
@@ -138,7 +140,8 @@ test("le planning de Rémy et celui de Motion, les écarts, sans requête Motion
   const news = b.remy.placements.find((p) => p.id === "news");
   const photos = b.remy.placements.find((p) => p.id === "photos");
   assert.ok(news.debut >= photos.fin);
-  assert.equal(news.raison, "Après « Tri des photos de l'été » : elle l'attend.");
+  assert.deepEqual([news.raisons[0].code, news.raisons[0].apres], ["attend", "photos"]);
+  assert.ok(news.raison, "une phrase pour l'écran");
   // Le rendez-vous est respecté.
   for (const p of b.remy.placements) for (const m of p.morceaux) assert.ok(m.fin <= dans(0, 30) || m.debut >= dans(0, 45), `${p.id} chevauche le rendez-vous`);
   assert.deepEqual(b.remy.nonPlaces.map((x) => [x.id, x.genre]), [["facture", "sans-duree"]]);
