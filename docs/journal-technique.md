@@ -4,6 +4,74 @@ Les décisions techniques non triviales : quoi, et pourquoi. Rien de personnel
 ici (le dépôt est public) — les choix de produit et leur contexte vivent dans les
 notes privées, sur la tour.
 
+## 2026-12-01 — Moteur de tâches, d'agenda et Studio de planification natifs sur SQLite + worker_thread
+
+- **Calcul hors boucle principale (`lib/plan-worker.js`, `lib/plan.js`)** :
+  `planifier` (profil `perso`, règle `place` active, `rechercheMax: 320`),
+  `simuler`, `quePourPasser` et `soulager` tournent dans un `worker_thread` dédié
+  réutilisé d'un appel à l'autre. Au repos, le worker est `unref()` pour ne jamais
+  retenir l'arrêt du processus ou des tests ; en vol, une file annule les
+  simulations intermédiaires portant la même clé de remplacement (glisser-déposer
+  ou redimensionnement en direct) ainsi que les requêtes HTTP coupées (`res.on("close")`).
+  Les 50 derniers plans sont gardés dans `plans` avec une empreinte d'entrée :
+  deux lectures sans changement rendent immédiatement le même `calculeA`.
+- **Stockage SQLite natif (migration v14, `lib/db.js`)** : tables `projets`,
+  `horaires_nommes` (cinq catégories de vie semées par défaut : *Travail / Deep Work*,
+  *Terrain & Appels*, *Musique & Studio*, *Perso & Quotidien*, *Investissements de bonheur*),
+  `recurrences` (RRULE `DAILY|WEEKLY|MONTHLY`, matérialisation idempotente par clé
+  `<recurrence_id>~<AAAA-MM-JJ>`, quotidiennes passées abandonnées sans empilement,
+  hebdomadaires/mensuelles rattrapées), `taches` (durée, rappel, échéance ferme/souple/aucune,
+  `pas_avant`, `libre_a`, épingle R0, heures sup, suppression douce), `surcharges_plan`,
+  `evenements` (agenda natif avec fuseau IANA conservé à travers les changements d'heure
+  et journées entières à fin exclusive), `imports`, `incubateur`, `listes_articles`,
+  `sessions_focus` (Focus / Premier domino 5 min + ratios de calibration durée réelle / estimée)
+  et `autonomie_regles` (niveaux `0|1|2`, `agenda_externe` verrouillé au plus à `1`).
+- **Porte unique et rétrocompatibilité (`lib/sources.js`, `lib/ecriture.js`)** :
+  les adaptateurs `versMotion` et `versGoogle` produisent la forme exacte attendue
+  par `dashboard.js`, `semaine.js`, `rituel.js`, `conseil.js`, `a-trancher.js` et
+  le chat, enrichie des motifs lisibles (`pourquoi`), morceaux (`chunks`), marges
+  et états (`tient | juste | casse`). Toutes les mutations (`creer`, `modifier`,
+  `terminer`, `place`, `soulager`, agenda) passent par `ecriture.js` avec détection
+  de conflit à l'annulation (`undo` refusé si l'élément a été retouché depuis).
+  Dans `carnet.js`, la purge des dépendances attendues ne lève jamais un lien vers
+  une tâche `remy-*` lors d'une relecture Motion.
+- **Bascule 100 % lecture seule et flux `.ics` (`lib/bascule.js`, `lib/agenda-remy.js`)** :
+  `GET/POST /api/bascule/motion` et `/api/bascule/google` n'émettent strictement que
+  des `GET` paginés vers les services externes, refusent en `409` toute liste tronquée
+  ou interrompue, conservent les identifiants d'origine et proposent un `/defaire`
+  doux qui préserve toute tâche ou tout rendez-vous modifié depuis l'import. L'option
+  `relireGoogle` continue de bloquer les créneaux externes en lecture seule, et
+  `GET /api/agenda.ics?cle=…` (jeton dédié rotatif, jamais le secret de session)
+  publie l'agenda et les blocs planifiés sur 31 jours pour Calendrier iOS / Watch.
+- **Routage intelligent capture & chat (`lib/analyses.js`, `lib/arbitrage.js`, `lib/providers.js`)** :
+  les articles de courses ou listes sont routés vers `listes_articles` (jamais en
+  tâche de 30 min dans l'agenda), les idées vagues vers `incubateur`, et le modèle
+  dispose de `taches_proposer`, `agenda_proposer`, `plan_simuler`, `plan_soulager`
+  et `incubateur_ajouter` (mode strict OpenAI opt-in via `REMY_GLM_STRICT_OPENAI=on`
+  dans `lib/glm.js`).
+
+## 2026-11-29 — Le planning de Rémy passe sur le paquet cadence-moteur 0.5.1
+
+- **Fait** (INTEGRATION.md du paquet) : `npm install github:PinguReep/cadence-moteur#v0.5.1`
+  (avec `.npmrc` `allow-git=root`, exigé par npm 12) ; `lib/planning-remy.js` importe
+  `cadence-moteur` ; `lib/planificateur.js` (ancienne copie, 845 lignes) et
+  `test/planificateur.test.mjs` supprimés. Profil `perso` (ordre cherché), règle `place`
+  rallumée (coupée par défaut dans le paquet : rouvert, le planning ne bouge pas sans
+  raison), `LIMITES` réécrites. Horizon : 31 jours au lieu de 14.
+- **Section 0.5.0** : les phrases changent d'une version à l'autre ;
+  `test/planning-remy.test.mjs` lit maintenant `raisons[].code` et `taches` au lieu
+  des textes. Les phrases de `comparer` ne disent plus « Motion » mais
+  « l'autre planning » / « ici ».
+- **Mesuré sur les 142 vraies tâches** (instantané de la tour, lecture seule) : l'ancienne
+  copie en plaçait 61 (81 « ne rentre pas »), la 0.5.1 en place 136. Mais la recherche
+  d'ordre par défaut (3 000 ordres) prend 2,6 à 3,7 s, et ce calcul bloque le serveur.
+  Plafonnée à 200 ordres (`rechercheMax`) : 0,9 à 1,1 s, mêmes échéances tenues (17
+  fermes manquées dans les deux cas : un seul horaire pour toutes les tâches), 2 tâches
+  bougées au calcul suivant.
+- **Accès** : le paquet est privé, le dépôt de Rémy public. `npm ci` marche sur la tour
+  (rejoué comme l'installeur, session de l'utilisateur), pas dans les contrôles GitHub
+  sans accès en lecture au paquet.
+
 ## 2026-11-24 — Mémoire : plafond relevé à 40 000 caractères, condensation près du plafond
 
 - **Constat** : la mémoire est un seul texte, relu en entier avant chaque
