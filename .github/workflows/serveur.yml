@@ -1,7 +1,9 @@
 # Tests du serveur (Lot 0, J0.3) : à chaque push et à chaque PR, et avant tout
-# envoi TestFlight (appelé par ios-testflight.yml). Aucun secret, aucun service
-# réel : `npm test` pose REMY_ENV=test, et le code refuse alors toute requête
-# vers une API Motion qui n'est pas locale.
+# envoi TestFlight (appelé par ios-testflight.yml). Aucun service réel :
+# `npm test` pose REMY_ENV=test, et le code refuse alors toute requête vers une
+# API Motion qui n'est pas locale. Seul secret facultatif :
+# CADENCE_MOTEUR_DEPLOY_KEY (clé SSH lecture seule sur PinguReep/cadence-moteur
+# pour `npm ci`, ignorée si absente sur une PR venue d'un fork).
 #
 # Deux machines : Ubuntu (rapide), et Windows comme la tour — c'est là que
 # tourne la production (chemins, renommages, fsync, PowerShell 5.1).
@@ -16,6 +18,10 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+    secrets:
+      CADENCE_MOTEUR_DEPLOY_KEY:
+        description: "Clé SSH de déploiement lecture seule pour PinguReep/cadence-moteur"
+        required: false
   workflow_dispatch:
 
 concurrency:
@@ -33,7 +39,46 @@ jobs:
         with:
           node-version: "22"
           cache: npm
+      - name: Accès SSH à cadence-moteur (lecture seule)
+        shell: bash
+        env:
+          CADENCE_MOTEUR_DEPLOY_KEY: ${{ secrets.CADENCE_MOTEUR_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CADENCE_MOTEUR_DEPLOY_KEY:-}" ]; then
+            echo "::notice::CADENCE_MOTEUR_DEPLOY_KEY absent (ex. PR depuis un fork) : accès SSH à cadence-moteur ignoré."
+            exit 0
+          fi
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$CADENCE_MOTEUR_DEPLOY_KEY" | tr -d '\r' > "$HOME/.ssh/cadence_moteur_deploy_key"
+          chmod 600 "$HOME/.ssh/cadence_moteur_deploy_key"
+          for i in 1 2 3; do
+            ssh-keyscan -t ed25519 github.com >> "$HOME/.ssh/known_hosts" && grep -q '^github\.com ssh-ed25519 ' "$HOME/.ssh/known_hosts" && break
+            sleep 2
+          done
+          grep -q '^github\.com ssh-ed25519 ' "$HOME/.ssh/known_hosts"
+          cat >> "$HOME/.ssh/config" <<'EOF'
+
+          Host github-cadence-moteur
+            HostName github.com
+            User git
+            IdentityFile ~/.ssh/cadence_moteur_deploy_key
+            IdentitiesOnly yes
+            UserKnownHostsFile ~/.ssh/known_hosts
+            StrictHostKeyChecking yes
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+          git config --global url."git@github-cadence-moteur:PinguReep/cadence-moteur".insteadOf "ssh://git@github.com/PinguReep/cadence-moteur"
+          git config --global --add url."git@github-cadence-moteur:PinguReep/cadence-moteur".insteadOf "git@github.com:PinguReep/cadence-moteur"
+          git config --global --add url."git@github-cadence-moteur:PinguReep/cadence-moteur".insteadOf "https://github.com/PinguReep/cadence-moteur"
+          git config --global --add url."git@github-cadence-moteur:PinguReep/cadence-moteur".insteadOf "git://github.com/PinguReep/cadence-moteur"
       - run: npm ci --ignore-scripts
+      - name: Nettoyage de la clé SSH cadence-moteur
+        if: always()
+        shell: bash
+        run: rm -f "$HOME/.ssh/cadence_moteur_deploy_key"
       - run: npm test
 
   windows:
@@ -46,7 +91,46 @@ jobs:
         with:
           node-version: "22"
           cache: npm
+      - name: Accès SSH à cadence-moteur (lecture seule)
+        shell: bash
+        env:
+          CADENCE_MOTEUR_DEPLOY_KEY: ${{ secrets.CADENCE_MOTEUR_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CADENCE_MOTEUR_DEPLOY_KEY:-}" ]; then
+            echo "::notice::CADENCE_MOTEUR_DEPLOY_KEY absent (ex. PR depuis un fork) : accès SSH à cadence-moteur ignoré."
+            exit 0
+          fi
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$CADENCE_MOTEUR_DEPLOY_KEY" | tr -d '\r' > "$HOME/.ssh/cadence_moteur_deploy_key"
+          chmod 600 "$HOME/.ssh/cadence_moteur_deploy_key"
+          for i in 1 2 3; do
+            ssh-keyscan -t ed25519 github.com >> "$HOME/.ssh/known_hosts" && grep -q '^github\.com ssh-ed25519 ' "$HOME/.ssh/known_hosts" && break
+            sleep 2
+          done
+          grep -q '^github\.com ssh-ed25519 ' "$HOME/.ssh/known_hosts"
+          cat >> "$HOME/.ssh/config" <<'EOF'
+
+          Host github-cadence-moteur
+            HostName github.com
+            User git
+            IdentityFile ~/.ssh/cadence_moteur_deploy_key
+            IdentitiesOnly yes
+            UserKnownHostsFile ~/.ssh/known_hosts
+            StrictHostKeyChecking yes
+          EOF
+          chmod 600 "$HOME/.ssh/config"
+          git config --global url."git@github-cadence-moteur:PinguReep/cadence-moteur".insteadOf "ssh://git@github.com/PinguReep/cadence-moteur"
+          git config --global --add url."git@github-cadence-moteur:PinguReep/cadence-moteur".insteadOf "git@github.com:PinguReep/cadence-moteur"
+          git config --global --add url."git@github-cadence-moteur:PinguReep/cadence-moteur".insteadOf "https://github.com/PinguReep/cadence-moteur"
+          git config --global --add url."git@github-cadence-moteur:PinguReep/cadence-moteur".insteadOf "git://github.com/PinguReep/cadence-moteur"
       - run: npm ci --ignore-scripts
+      - name: Nettoyage de la clé SSH cadence-moteur
+        if: always()
+        shell: bash
+        run: rm -f "$HOME/.ssh/cadence_moteur_deploy_key"
       - run: npm test
       - name: Scripts de la tour — syntaxe (Windows PowerShell 5.1)
         shell: powershell

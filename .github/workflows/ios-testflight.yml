@@ -23,6 +23,8 @@
 #   ASC_ISSUER_ID  — Issuer ID (page des clés API)
 #   ASC_KEY_P8     — contenu du fichier .p8 encodé en base64
 #   APPLE_TEAM_ID  — identifiant d'équipe (developer.apple.com → Membership)
+#   CADENCE_MOTEUR_DEPLOY_KEY — clé SSH lecture seule pour PinguReep/cadence-moteur
+#                    (transmise aux jobs appelés « serveur » et « ios » pour npm ci)
 # S'il en manque un, le workflow ÉCHOUE (avant, il restait vert sans rien
 # envoyer). Pas-à-pas : docs/ios.md
 
@@ -57,6 +59,8 @@ jobs:
     name: Tests serveur
     if: ${{ !inputs.retours_seulement }}
     uses: ./.github/workflows/serveur.yml
+    secrets:
+      CADENCE_MOTEUR_DEPLOY_KEY: ${{ secrets.CADENCE_MOTEUR_DEPLOY_KEY }}
 
   ios:
     name: Tests iOS
@@ -66,6 +70,8 @@ jobs:
     # (les 70 écrans ont été vérifiés sur la PR) : ~10 min au lieu de ~40.
     with:
       essentiel: true
+    secrets:
+      CADENCE_MOTEUR_DEPLOY_KEY: ${{ secrets.CADENCE_MOTEUR_DEPLOY_KEY }}
 
   build:
     name: Archive et envoi
